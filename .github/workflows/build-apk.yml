@@ -1,0 +1,45 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      # OAuth client IDs for installed apps are public, not secrets.
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: 139144317798-3nvgh3oj63ab4vnhro7m9am9nis8m8s0.apps.googleusercontent.com
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - name: Build release APK for 64-bit phones
+        working-directory: android
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: Check the APK
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk sofit.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging sofit.apk | grep -E "^package|native-code"
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml sofit.apk | grep "com.googleusercontent.apps.139144317798"
+          "$BT/apksigner" verify --print-certs sofit.apk
+          sha256sum sofit.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          path: sofit.apk
+          archive: false
+          if-no-files-found: error
