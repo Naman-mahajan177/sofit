@@ -1,0 +1,53 @@
+name: Launch test
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/launch-test.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: "53020430066"
+    steps:
+      - name: Get APKs
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name|endswith(".apk")) | "\(.id) \(.name)"' | while read id name; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$name"
+          done
+          ls -l; file *.apk; df -h /
+      - name: Boot emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p $HOME/avd
+          echo "ANDROID_AVD_HOME=$HOME/avd" >> $GITHUB_ENV
+          export ANDROID_AVD_HOME=$HOME/avd
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          IMG="system-images;android-36;google_apis;x86_64"
+          yes 2>/dev/null | sdkmanager --install emulator platform-tools "$IMG" > /dev/null 2>&1
+          echo no | avdmanager create avd -n t -k "$IMG" -d pixel_7 --force > /dev/null 2>&1
+          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.log 2>&1 &
+          if ! timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'; then tail -40 emu.log; exit 1; fi
+          sleep 15
+      - name: Launch each APK
+        run: |
+          for m in true false; do
+            echo "############ minify=$m"
+            adb uninstall com.sofit.app > /dev/null 2>&1 || true
+            adb install -r sofit-minify-$m.apk
+            adb logcat -c; adb logcat -b crash -c
+            adb shell monkey -p com.sofit.app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
+            sleep 30
+            adb exec-out screencap -p > screen-$m.png
+            echo "PID: $(adb shell pidof com.sofit.app || echo NOT RUNNING)"
+            adb logcat -d -b crash | head -60
+            adb logcat -d | grep -E "ReactNativeJS" | head -30 || true
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: screens, path: "*.png" }
