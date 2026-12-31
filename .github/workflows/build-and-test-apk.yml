@@ -1,0 +1,64 @@
+name: Build and test APK
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/build-and-test-apk.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        minify: ["true", "false"]
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: 139144317798-3nvgh3oj63ab4vnhro7m9am9nis8m8s0.apps.googleusercontent.com
+      APK: sofit-minify-${{ matrix.minify }}.apk
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - name: Build
+        working-directory: android
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 -Pandroid.enableMinifyInReleaseBuilds=${{ matrix.minify }} --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk $APK
+      - uses: actions/upload-artifact@v7
+        with: { path: "sofit-minify-${{ matrix.minify }}.apk", archive: false }
+      - name: Launch on emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          IMG="system-images;android-36;google_apis;x86_64"
+          yes | sdkmanager --install emulator platform-tools "$IMG" > /dev/null
+          echo no | avdmanager create avd -n t -k "$IMG" -d pixel_7 --force
+          emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 > emu.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          sleep 15
+          adb install -r $APK
+          adb logcat -c
+          adb shell monkey -p com.sofit.app -c android.intent.category.LAUNCHER 1
+          sleep 30
+          adb exec-out screencap -p > screen.png
+          adb logcat -d > logcat.txt
+          echo "=== CRASH LOG"
+          adb logcat -d -b crash | head -80
+          echo "=== JS LOG"
+          grep -E "ReactNativeJS|com.sofit.app.*(died|crash)" logcat.txt | head -40 || true
+          echo "=== PID: $(adb shell pidof com.sofit.app)"
+          test -n "$(adb shell pidof com.sofit.app)"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-minify-${{ matrix.minify }}
+          path: |
+            screen.png
+            logcat.txt
+            emu.log
