@@ -1,0 +1,19 @@
+name: Apply update
+on:
+  push:
+    paths: [cirrus.patch]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          test -f cirrus.patch || exit 0
+          git apply --index cirrus.patch
+          git rm -q cirrus.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Cirrus 1.1: Hevy workouts, workout messages, ratings, export, new name and logo"
+          git push
