@@ -80,7 +80,7 @@ def press(text, then):
     """Taps something and waits for what it should bring up. A tap can land while the page is still settling."""
     for _ in range(3):
         # The menu at the bottom never scrolls, so it is tapped where it is.
-        dock = [n for n in matching(text) if box(n)[1] > 2060 and box(n)[3] > box(n)[1]] if text in DOCK else []
+        dock = docked(text) if text in DOCK else []
         tap(dock[0] if dock else reach(text))
         for _ in range(8):
             if matching(then):
@@ -88,6 +88,9 @@ def press(text, then):
             time.sleep(1)
     shot('9-tap-failed'); print('ON SCREEN:', [n.get('text') for n in nodes() if n.get('text')])
     raise SystemExit(f'FAIL: tapping "{text}" did not bring up "{then}"')
+
+def docked(text):
+    return [n for n in matching(text) if box(n)[1] > 2060 and box(n)[3] > box(n)[1]]
 
 DOCK = ('^Day$', '^Trends$', '^Coach$', '^Settings$')
 
@@ -188,15 +191,22 @@ else:
     if shown and low > 1700:
         raise SystemExit('FAIL: the keyboard covers the question box')
     print('PASS: the question box stays above the keyboard')
-    # The first press may only put the keyboard away.
-    for _ in range(3):
-        if matching('^Previous day$'):
+    # The menu is hidden while the keyboard is up, and the first press of back only puts the keyboard away.
+    for _ in range(4):
+        if docked('^Settings$'):
             break
-        back(); time.sleep(1.5)
+        back(); time.sleep(2)
+    else:
+        shot('9-no-menu'); raise SystemExit('FAIL: the menu did not come back after the keyboard was closed')
+    print('PASS: the menu comes back once the keyboard is closed')
 
     press('^Settings$', '^Notifications$'); shot('6-d-settings')
     press('Send a test message', 'Check your notifications'); shot('6-d-messages')
-    if 'workout messages work' not in adb('shell', 'dumpsys', 'notification', '--noredact'):
+    for _ in range(10):
+        if 'workout messages work' in adb('shell', 'dumpsys', 'notification', '--noredact'):
+            break
+        time.sleep(2)
+    else:
         raise SystemExit('FAIL: test message not delivered')
     print('PASS: test message delivered')
     press('^Mistral$', 'Mistral.*key|key.*Mistral'); shot('6-d-ai')

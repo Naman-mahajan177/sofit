@@ -140,8 +140,9 @@ export function Shell() {
     else if ('leave' in m) BackHandler.exitApp();
   };
 
+  // The height given for the keyboard leaves out the strip for gestures below it.
   return (
-    <View style={{ flex: 1, backgroundColor: '#08162e', paddingBottom: keyboard }}>
+    <View style={{ flex: 1, backgroundColor: '#08162e', paddingBottom: keyboard && keyboard + safe.bottom }}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <WebView<object>
         key={run}
