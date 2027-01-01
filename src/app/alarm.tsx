@@ -53,7 +53,7 @@ export default function AlarmScreen() {
 
   const persist = async (alarm: Alarm) => {
     if (!(await ensureNotificationPermission())) {
-      Alert.alert('Notifications are off', 'Allow notifications for SoFit so alarms can ring.');
+      Alert.alert('Notifications are off', 'Allow notifications for Cirrus so alarms can ring.');
       return;
     }
     setAlarms(await saveAlarm(alarm));
@@ -108,7 +108,7 @@ export default function AlarmScreen() {
       {!exactOk && (
         <Card style={{ borderColor: Colors.recoveryMid, gap: Spacing.sm }}>
           <T variant="body" color={Colors.recoveryMid}>
-            Android is delaying alarms. Allow “Alarms & reminders” for SoFit so they ring on time.
+            Android is delaying alarms. Allow “Alarms & reminders” for Cirrus so they ring on time.
           </T>
           <Button
             title="Open setting"

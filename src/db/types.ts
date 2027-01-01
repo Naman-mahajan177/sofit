@@ -57,7 +57,15 @@ export type WorkoutRow = {
   zone_moderate_s: number | null;
   zone_vigorous_s: number | null;
   zone_peak_s: number | null;
+  /** 'band', or the app that logged it (e.g. 'Hevy'). */
+  source?: string | null;
 };
+
+/** What the user or the app adds to a workout, keyed by its start time. */
+export type WorkoutNote = { start: string; effort: number | null; strain: number | null; strength: number };
+
+/** Morning rating, 1 (wrecked) to 5 (great). 0 means skipped. */
+export type CheckIn = { date: string; feel: number };
 
 /** One minute of heart rate; ts is epoch seconds at the start of the minute. */
 export type HrMinute = { ts: number; bpm: number; bpm_max: number | null };

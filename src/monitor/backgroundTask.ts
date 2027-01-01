@@ -3,9 +3,11 @@ import * as TaskManager from 'expo-task-manager';
 
 import { getDailyRange, recordAlert } from '@/db/repo';
 import { addDays, today } from '@/lib/date';
-import { notifyNow } from '@/lib/notifications';
+import { configureNotifications, notifyNow } from '@/lib/notifications';
 import { getStoredDevice, syncAll } from '@/sync/syncEngine';
 import { loadSettings } from '@/store/settings';
+
+import { checkWorkouts } from '@/workouts/postWorkout';
 
 import { evaluateRules } from './rules';
 
@@ -31,6 +33,9 @@ export async function runMonitorChecks(): Promise<number> {
 TaskManager.defineTask(MONITOR_TASK, async () => {
   try {
     await syncAll();
+    // The background task can start without any screen, so the channels may not exist yet.
+    await configureNotifications().catch(() => {});
+    await checkWorkouts().catch(() => 0);
     await runMonitorChecks();
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;

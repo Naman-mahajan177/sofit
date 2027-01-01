@@ -1,8 +1,14 @@
-import type { Sex } from '@/store/settings';
+import { ageFrom } from '@/lib/date';
+import type { Profile, Sex } from '@/store/settings';
 
 /** Tanaka-style estimate: 208 − 0.7 × age. */
 export function maxHeartRate(age: number): number {
   return Math.round(208 - 0.7 * age);
+}
+
+/** The user's own measured max when they have entered one, otherwise the age estimate. */
+export function effectiveMaxHr(profile: Pick<Profile, 'birthDate' | 'maxHr'>): number {
+  return profile.maxHr ?? maxHeartRate(ageFrom(profile.birthDate));
 }
 
 // Strain = 21 · (1 − e^(−TRIMP / K)). K is tuned so an easy day lands around 4–7,

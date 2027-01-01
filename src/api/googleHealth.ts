@@ -78,6 +78,8 @@ export type SampleTime = { physicalTime: string; utcOffset?: string; civilTime?:
 export type DataPoint = {
   name?: string;
   dataPointName?: string;
+  /** Where the data came from; platform is FITBIT for the band, HEALTH_CONNECT for apps on the phone. */
+  dataSource?: { platform?: string; application?: { packageName?: string } };
   dailyRestingHeartRate?: { date: ApiDate; beatsPerMinute: string };
   dailyHeartRateVariability?: {
     date: ApiDate;

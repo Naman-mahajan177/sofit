@@ -32,7 +32,7 @@ export default function Onboarding() {
         keyboardShouldPersistTaps="handled">
         <View style={{ gap: 6 }}>
           <T variant="label" color={Colors.recoveryHigh}>
-            SoFit
+            Cirrus
           </T>
           <T variant="title">
             {step === 'connect' && 'Connect your Fitbit Air'}
@@ -44,7 +44,7 @@ export default function Onboarding() {
         {step === 'connect' && <ConnectStep onDone={() => setStep(existingProfile ? 'sync' : 'profile')} />}
         {step === 'profile' && (
           <>
-            <T variant="caption">Used for heart-rate zones, VO₂ max norms, sleep need and your SoFit Age.</T>
+            <T variant="caption">Used for heart-rate zones, VO₂ max norms, sleep need and your Cirrus Age.</T>
             <ProfileForm
               initial={profile}
               saveLabel="Continue"
@@ -96,13 +96,13 @@ function ConnectStep({ onDone }: { onDone: () => void }) {
   return (
     <View style={{ gap: Spacing.md }}>
       <T variant="body" color={Colors.textSecondary}>
-        SoFit reads your band’s data from Google Health: heart rate, HRV, sleep stages, SpO₂, breathing rate, skin
+        Cirrus reads your band’s data from Google Health: heart rate, HRV, sleep stages, SpO₂, breathing rate, skin
         temperature, VO₂ max, steps and workouts. Read-only; nothing is written back.
       </T>
       <Card style={{ gap: 10 }}>
         {[
           ['pulse', 'Recovery, Strain and Sleep scores'],
-          ['hourglass-outline', 'SoFit Age: your biological age estimate'],
+          ['hourglass-outline', 'Cirrus Age: your biological age estimate'],
           ['sparkles-outline', 'AI coach on your OpenRouter key'],
           ['notifications-outline', 'Background alerts and smart phone alarms'],
         ].map(([icon, text]) => (

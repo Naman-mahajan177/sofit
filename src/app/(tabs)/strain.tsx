@@ -3,20 +3,25 @@ import { View } from 'react-native';
 
 import { BarChart, LineChart, StackBar } from '@/components/charts';
 import { Ring } from '@/components/ring';
-import { Card, Row, SectionHeader, Screen, T } from '@/components/ui';
+import { Card, Chip, Row, SectionHeader, Screen, T } from '@/components/ui';
 import { DateNav, StatTile, TileGrid } from '@/components/widgets';
 import { Colors, Spacing } from '@/constants/theme';
-import { getDaily, getHrMinutes, getScore, getScoresRange, getWorkoutsRange } from '@/db/repo';
+import { getDaily, getHrMinutes, getNotes, getScore, getScoresRange, getWorkoutsRange, saveNote } from '@/db/repo';
 import { addDays, formatClock, formatDuration, minutesOfDay, parseIsoDate, shortDay } from '@/lib/date';
 import { useData, useSync } from '@/lib/hooks';
 import { parseDetails } from '@/scores/compute';
-import { useAppStore } from '@/store/settings';
+import { type Profile, useAppStore } from '@/store/settings';
+import { isStrength } from '@/workouts/merge';
+import { strainForWorkout } from '@/workouts/postWorkout';
+import { sessionLoad, workoutName } from '@/workouts/summary';
 
 const ZONE_COLORS = ['#5B6B7F', '#21D4B4', '#0093E7', '#F5A524', '#FF4D5E'];
 const ZONE_NAMES = ['Z1 50–60%', 'Z2 60–70%', 'Z3 70–80%', 'Z4 80–90%', 'Z5 90%+'];
 
 export default function StrainScreen() {
   const date = useAppStore((s) => s.selectedDate);
+  const profile = useAppStore((s) => s.profile);
+  const bumpData = useAppStore((s) => s.bumpData);
   const { syncing, sync } = useSync();
 
   const data = useData(() => {
@@ -41,7 +46,7 @@ export default function StrainScreen() {
       day: getDaily(date),
       hr: lastData >= 0 ? buckets.slice(0, lastData + 1) : [],
       maxBpm: minutes.length ? Math.max(...minutes.map((m) => m.bpm_max ?? m.bpm)) : null,
-      workouts: getWorkoutsRange(date, date),
+      workouts: workoutsFor(date, profile),
       chart: Array.from({ length: 14 }, (_, i) => {
         const d = addDays(date, i - 13);
         return { label: i % 2 === 1 ? shortDay(d) : '', value: scores.find((s) => s.date === d)?.strain ?? null };
@@ -118,24 +123,50 @@ export default function StrainScreen() {
           <T variant="caption">No workouts recorded on this day.</T>
         </Card>
       ) : (
-        data.workouts.map((w) => (
+        data.workouts.map(({ w, hr, effort }) => (
           <Card key={w.id} style={{ gap: 4 }}>
             <Row style={{ justifyContent: 'space-between' }}>
               <Row>
                 <Ionicons name="fitness-outline" size={18} color={Colors.strain} />
                 <T variant="heading" style={{ fontSize: 15 }}>
-                  {w.name ?? prettyType(w.type)}
+                  {workoutName(w)}
                 </T>
               </Row>
-              <T variant="caption">{formatClock(minutesOfDay(w.start))}</T>
+              <T variant="caption">
+                {w.source && w.source !== 'band' ? `${w.source} · ` : ''}
+                {formatClock(minutesOfDay(w.start))}
+              </T>
             </Row>
             <T variant="caption">
               {formatDuration(w.duration_s != null ? w.duration_s / 60 : null)}
-              {w.avg_hr ? ` · avg ${Math.round(w.avg_hr)} bpm` : ''}
+              {hr ? ` · avg ${hr.avgHr}, peak ${hr.peakHr} bpm` : w.avg_hr ? ` · avg ${Math.round(w.avg_hr)} bpm` : ''}
               {w.calories ? ` · ${Math.round(w.calories)} kcal` : ''}
               {w.distance_m ? ` · ${(w.distance_m / 1000).toFixed(2)} km` : ''}
               {w.azm ? ` · ${w.azm} AZM` : ''}
             </T>
+            {hr?.complete ? (
+              <T variant="body">Workout strain {hr.strain.toFixed(1)}</T>
+            ) : (
+              <T variant="caption">No full heart rate for this session, so no workout strain.</T>
+            )}
+            {isStrength(w) && (
+              <View style={{ gap: 6, marginTop: 4 }}>
+                <T variant="label">{effort ? `Effort ${effort}/10 · load ${sessionLoad(effort, w)}` : 'How hard was it? (1–10)'}</T>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                    <Chip
+                      key={n}
+                      label={String(n)}
+                      active={n === effort}
+                      onPress={() => {
+                        saveNote(w.start, { effort: n, strength: 1, ...(hr?.complete ? { strain: hr.strain } : {}) });
+                        bumpData();
+                      }}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
           </Card>
         ))
       )}
@@ -148,19 +179,19 @@ export default function StrainScreen() {
   );
 }
 
+function workoutsFor(date: string, profile: Profile | null) {
+  const notes = getNotes();
+  return getWorkoutsRange(date, date).map((w) => ({
+    w,
+    hr: profile ? strainForWorkout(w, profile) : null,
+    effort: notes.find((n) => n.start === w.start)?.effort ?? null,
+  }));
+}
+
 function strainLabel(strain: number | null): string {
   if (strain == null) return '–';
   if (strain < 8) return 'Light';
   if (strain < 14) return 'Moderate';
   if (strain < 18) return 'Strenuous';
   return 'All out';
-}
-
-function prettyType(type: string | null): string {
-  if (!type) return 'Workout';
-  return type
-    .toLowerCase()
-    .split('_')
-    .map((w) => w[0].toUpperCase() + w.slice(1))
-    .join(' ');
 }

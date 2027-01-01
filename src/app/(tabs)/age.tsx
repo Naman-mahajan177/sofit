@@ -20,12 +20,12 @@ export default function AgeScreen() {
 
   return (
     <Screen refreshing={syncing} onRefresh={() => sync()}>
-      <T variant="title">SoFit Age</T>
+      <T variant="title">Cirrus Age</T>
       {age.daysWithData < 7 ? (
         <EmptyState
           icon="hourglass-outline"
           title="Gathering data"
-          body={`SoFit Age needs about a week of data. ${age.daysWithData} day${age.daysWithData === 1 ? '' : 's'} so far.`}
+          body={`Cirrus Age needs about a week of data. ${age.daysWithData} day${age.daysWithData === 1 ? '' : 's'} so far.`}
         />
       ) : (
         <>
@@ -68,14 +68,14 @@ export default function AgeScreen() {
             onPress={() =>
               router.push({
                 pathname: '/coach',
-                params: { q: 'Look at my SoFit Age breakdown. Which 2 factors would lower it the most, and what exactly should I do for the next 4 weeks?' },
+                params: { q: 'Look at my Cirrus Age breakdown. Which 2 factors would lower it the most, and what exactly should I do for the next 4 weeks?' },
               })
             }
           />
         </>
       )}
       <T variant="caption" style={{ fontSize: 11 }}>
-        SoFit Age is a fitness estimate built from population norms for VO₂ max, resting heart rate, HRV, sleep,
+        Cirrus Age is a fitness estimate built from population norms for VO₂ max, resting heart rate, HRV, sleep,
         activity and BMI. It is not a medical measurement.
       </T>
     </Screen>

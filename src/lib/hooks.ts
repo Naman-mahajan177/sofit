@@ -6,6 +6,7 @@ import { AuthRequiredError } from '@/api/auth';
 import { runMonitorChecks } from '@/monitor/backgroundTask';
 import { useAppStore } from '@/store/settings';
 import { syncAll } from '@/sync/syncEngine';
+import { checkWorkouts } from '@/workouts/postWorkout';
 
 /**
  * Runs a synchronous SQLite read and re-runs it whenever a sync finishes. The read closure
@@ -27,6 +28,7 @@ export function useSync() {
       try {
         const result = await syncAll({ full: opts.full });
         bumpData();
+        await checkWorkouts().catch(() => 0);
         await runMonitorChecks().catch(() => 0);
         const { profile, settings } = useAppStore.getState();
         if (profile) {

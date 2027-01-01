@@ -62,6 +62,19 @@ const MIGRATIONS: string[] = [
     content TEXT NOT NULL
   );
   `,
+  `
+  ALTER TABLE workouts ADD COLUMN source TEXT;
+  CREATE TABLE IF NOT EXISTS workout_notes (
+    start TEXT PRIMARY KEY NOT NULL,
+    effort INTEGER,
+    strain REAL,
+    strength INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS checkins (
+    date TEXT PRIMARY KEY NOT NULL,
+    feel INTEGER NOT NULL
+  );
+  `,
 ];
 
 function migrate(db: SQLite.SQLiteDatabase) {

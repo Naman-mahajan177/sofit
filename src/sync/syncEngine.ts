@@ -17,12 +17,13 @@ import {
   pruneHrMinutes,
   upsertDaily,
   upsertSleep,
-  upsertWorkout,
+  replaceWorkouts,
 } from '@/db/repo';
-import type { DailyField, SleepStage } from '@/db/types';
+import type { DailyField, SleepStage, WorkoutRow } from '@/db/types';
 import { addDays, daysBetween, fromApiDate, isoDate, today } from '@/lib/date';
 import { recomputeScores } from '@/scores/compute';
 import { loadProfile } from '@/store/settings';
+import { mergeWorkouts } from '@/workouts/merge';
 
 const BACKFILL_DAYS = 90;
 /** Days re-fetched on every incremental sync, since the band can upload late. */
@@ -229,35 +230,64 @@ async function syncSleep(start: string, endExcl: string, errors: string[]) {
   }
 }
 
+/** Names the app behind a workout that didn't come from the band. */
+export function workoutSource(p: DataPoint): string {
+  const app = p.dataSource?.application?.packageName ?? '';
+  if (/hevy/i.test(app)) return 'Hevy';
+  if (/strava/i.test(app)) return 'Strava';
+  if (/apps\.fitness/i.test(app)) return 'Google Fit';
+  const platform = p.dataSource?.platform;
+  return !platform || platform === 'FITBIT' ? 'band' : 'Another app';
+}
+
+function toWorkout(p: DataPoint, source: string): WorkoutRow | null {
+  const x = p.exercise;
+  if (!x?.interval?.startTime || !x.interval.endTime) return null;
+  const m = x.metricsSummary;
+  const zones = m?.heartRateZoneDurations;
+  return {
+    id: p.dataPointName ?? p.name ?? x.interval.startTime,
+    date: fromApiDate(x.interval.civilStartTime?.date) ?? isoDate(new Date(x.interval.startTime)),
+    start: x.interval.startTime,
+    end: x.interval.endTime,
+    type: x.exerciseType ?? null,
+    name: x.displayName ?? null,
+    duration_s:
+      durationSeconds(x.activeDuration) ??
+      (new Date(x.interval.endTime).getTime() - new Date(x.interval.startTime).getTime()) / 1000,
+    calories: num(m?.caloriesKcal),
+    avg_hr: num(m?.averageHeartRateBeatsPerMinute),
+    azm: num(m?.activeZoneMinutes),
+    distance_m: m?.distanceMillimeters != null ? m.distanceMillimeters / 1000 : null,
+    zone_light_s: durationSeconds(zones?.lightTime),
+    zone_moderate_s: durationSeconds(zones?.moderateTime),
+    zone_vigorous_s: durationSeconds(zones?.vigorousTime),
+    zone_peak_s: durationSeconds(zones?.peakTime),
+    source,
+  };
+}
+
 async function syncWorkouts(start: string, endExcl: string, errors: string[]) {
+  const filter = `exercise.interval.civil_start_time >= "${start}" AND exercise.interval.civil_start_time < "${endExcl}"`;
+  const fetchRows = async (bandOnly: boolean) => {
+    const points = await listDataPoints(
+      'exercise',
+      filter,
+      bandOnly ? { reconcile: true, family: WEARABLES, pageSize: 25 } : { pageSize: 25 },
+    );
+    return points.map((p) => toWorkout(p, bandOnly ? 'band' : workoutSource(p))).filter((w): w is WorkoutRow => w != null);
+  };
   try {
-    const filter = `exercise.interval.civil_start_time >= "${start}" AND exercise.interval.civil_start_time < "${endExcl}"`;
-    const points = await listDataPoints('exercise', filter, { reconcile: true, family: WEARABLES, pageSize: 25 });
-    for (const p of points) {
-      const x = p.exercise;
-      if (!x?.interval) continue;
-      const m = x.metricsSummary;
-      const zones = m?.heartRateZoneDurations;
-      upsertWorkout({
-        id: p.dataPointName ?? p.name ?? x.interval.startTime,
-        date: fromApiDate(x.interval.civilStartTime?.date) ?? isoDate(new Date(x.interval.startTime)),
-        start: x.interval.startTime,
-        end: x.interval.endTime,
-        type: x.exerciseType ?? null,
-        name: x.displayName ?? null,
-        duration_s:
-          durationSeconds(x.activeDuration) ??
-          (new Date(x.interval.endTime).getTime() - new Date(x.interval.startTime).getTime()) / 1000,
-        calories: num(m?.caloriesKcal),
-        avg_hr: num(m?.averageHeartRateBeatsPerMinute),
-        azm: num(m?.activeZoneMinutes),
-        distance_m: m?.distanceMillimeters != null ? m.distanceMillimeters / 1000 : null,
-        zone_light_s: durationSeconds(zones?.lightTime),
-        zone_moderate_s: durationSeconds(zones?.moderateTime),
-        zone_vigorous_s: durationSeconds(zones?.vigorousTime),
-        zone_peak_s: durationSeconds(zones?.peakTime),
-      });
+    let rows: WorkoutRow[];
+    try {
+      // Every source, so sessions logged in Hevy and similar apps are included.
+      rows = await fetchRows(false);
+    } catch (e) {
+      if (e instanceof AuthRequiredError) throw e;
+      rows = await fetchRows(true);
+      errors.push(`exercise from other apps: ${(e as Error).message}`);
     }
+    replaceWorkouts(start, endExcl, mergeWorkouts(rows));
   } catch (e) {
     if (e instanceof AuthRequiredError) throw e;
     errors.push(`exercise: ${(e as Error).message}`);

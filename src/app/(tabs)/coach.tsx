@@ -36,7 +36,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_sleep: 'Checking sleep',
   get_workouts: 'Looking at workouts',
   get_heart_rate_day: 'Scanning heart rate',
-  get_bio_age: 'Computing SoFit Age',
+  get_bio_age: 'Computing Cirrus Age',
   get_alerts_and_device: 'Checking alerts',
 };
 
@@ -164,7 +164,7 @@ export default function CoachScreen() {
             <View style={{ flex: 1, justifyContent: 'center', gap: Spacing.md }}>
               <Ionicons name="sparkles" size={28} color={Colors.recoveryHigh} />
               <T variant="heading">Ask anything about your data</T>
-              <T variant="caption">The coach pulls your recovery, sleep, strain, workouts and SoFit Age before answering.</T>
+              <T variant="caption">The coach pulls your recovery, sleep, strain, workouts and Cirrus Age before answering.</T>
             </View>
           }
           renderItem={({ item, index }) =>

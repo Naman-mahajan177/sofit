@@ -42,7 +42,7 @@ async function streamCompletion(opts: StreamOptions): Promise<{ content: string;
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
       'HTTP-Referer': 'https://github.com/sofit-app',
-      'X-Title': 'SoFit',
+      'X-Title': 'Cirrus',
     },
     body: JSON.stringify({
       model: opts.model,

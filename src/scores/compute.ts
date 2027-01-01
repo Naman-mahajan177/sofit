@@ -16,7 +16,7 @@ import type { Profile } from '@/store/settings';
 import { type AgeResult, computeBioAge, paceOfAging } from './age';
 import { computeRecovery } from './recovery';
 import { sleepConsistency, sleepDebt, sleepEfficiency, sleepNeed, sleepPerformance } from './sleep';
-import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from './strain';
+import { effectiveMaxHr, estimateTrimpFromDaily, strainFromTrimp, trimpFromMinutes } from './strain';
 
 /** Minimum minutes of heart-rate data in a day before we trust it over the AZM estimate. */
 const MIN_HR_MINUTES = 60;
@@ -27,8 +27,7 @@ function dayBounds(date: string): [number, number] {
 }
 
 function computeStrainFor(date: string, profile: Profile) {
-  const age = ageFrom(profile.birthDate);
-  const maxHr = maxHeartRate(age);
+  const maxHr = effectiveMaxHr(profile);
   const restingHr = getDaily(date)?.rhr ?? latestDailyValue('rhr', date)?.value ?? 60;
   const [from, to] = dayBounds(date);
   const minutes = getHrMinutes(from, to);
@@ -150,7 +149,7 @@ function ageForWindow(end: string, days: number, profile: Profile): AgeWindow {
 
 export type AgeSummary = AgeResult & { pace: number | null; daysWithData: number };
 
-/** SoFit Age from the last 30 days, with pace of aging against the six months before that. */
+/** Cirrus Age from the last 30 days, with pace of aging against the six months before that. */
 export function getAgeSummary(profile: Profile, end = today()): AgeSummary {
   const recent = ageForWindow(end, 30, profile);
   const prior = ageForWindow(addDays(end, -30), 180, profile);

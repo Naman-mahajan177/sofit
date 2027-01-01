@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "SoFit",
+    "name": "Cirrus",
     "slug": "sofit",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "sofit",
@@ -15,6 +15,7 @@
     },
     "android": {
       "package": "com.sofit.app",
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#07090C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

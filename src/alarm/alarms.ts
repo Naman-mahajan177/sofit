@@ -33,7 +33,7 @@ function saveAlarms(alarms: Alarm[]) {
 function alarmContent(alarm: Pick<Alarm, 'id' | 'label'>): Notifications.NotificationContentInput {
   return {
     title: 'Time to get up',
-    body: alarm.label || 'SoFit alarm',
+    body: alarm.label || 'Cirrus alarm',
     sound: 'default',
     categoryIdentifier: ALARM_CATEGORY,
     interruptionLevel: 'timeSensitive',

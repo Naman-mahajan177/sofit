@@ -3,6 +3,7 @@ import { StyleSheet, TextInput, View } from 'react-native';
 
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { ageFrom } from '@/lib/date';
+import { maxHeartRate } from '@/scores/strain';
 import type { Profile, Sex } from '@/store/settings';
 
 import { Button, Chip, Row, T } from './ui';
@@ -47,11 +48,14 @@ export function ProfileForm({ initial, onSave, saveLabel = 'Save' }: { initial: 
   const [weight, setWeight] = useState(initial ? String(initial.weightKg) : '');
   const [sleepHours, setSleepHours] = useState(initial ? String(initial.sleepBaselineMin / 60) : '7.5');
 
+  const [maxHr, setMaxHr] = useState(initial?.maxHr ? String(initial.maxHr) : '');
+
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(birthDate) && ageFrom(birthDate) >= 13 && ageFrom(birthDate) < 110;
   const h = Number(height);
   const w = Number(weight);
   const s = Number(sleepHours);
-  const valid = validDate && h > 100 && h < 250 && w > 30 && w < 300 && s >= 5 && s <= 11;
+  const hr = maxHr.trim() ? Number(maxHr) : null;
+  const valid = validDate && h > 100 && h < 250 && w > 30 && w < 300 && s >= 5 && s <= 11 && (hr == null || (hr >= 140 && hr <= 230));
 
   return (
     <View style={{ gap: Spacing.md }}>
@@ -68,11 +72,18 @@ export function ProfileForm({ initial, onSave, saveLabel = 'Save' }: { initial: 
         <Field label="Weight" value={weight} onChange={setWeight} placeholder="74" suffix="kg" />
       </Row>
       <Field label="Usual sleep need" value={sleepHours} onChange={setSleepHours} placeholder="7.5" suffix="hours" />
+      <Field
+        label="Max heart rate (optional)"
+        value={maxHr}
+        onChange={setMaxHr}
+        placeholder={validDate ? `${maxHeartRate(ageFrom(birthDate))} from your age` : 'Estimated from your age'}
+        suffix="bpm"
+      />
       <Button
         title={saveLabel}
         disabled={!valid}
         onPress={() =>
-          onSave({ birthDate, sex, heightCm: h, weightKg: w, sleepBaselineMin: Math.round(s * 60) })
+          onSave({ birthDate, sex, heightCm: h, weightKg: w, sleepBaselineMin: Math.round(s * 60), maxHr: hr == null ? null : Math.round(hr) })
         }
       />
     </View>

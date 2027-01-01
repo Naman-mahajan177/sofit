@@ -29,7 +29,7 @@ const METRICS: Record<string, MetricDef> = {
   resp: { title: 'Breathing rate', unit: '/min', color: Colors.sleep, digits: 1, about: 'Average breaths per minute during sleep. Very stable night to night; a rise often precedes illness.', value: (d) => d?.resp },
   spo2: { title: 'Blood oxygen (SpO₂)', unit: '%', color: Colors.strain, digits: 1, about: 'Average overnight oxygen saturation. 95–100% is typical.', value: (d) => d?.spo2 },
   temp_nightly: { title: 'Skin temperature', unit: '°C', color: Colors.age, digits: 2, about: 'Nightly skin temperature deviation from your baseline.', value: (d) => (d?.temp_nightly != null && d.temp_baseline != null ? d.temp_nightly - d.temp_baseline : null) },
-  vo2max: { title: 'VO₂ max', unit: 'ml/kg/min', color: Colors.recoveryHigh, digits: 1, about: 'Cardio fitness estimate. The single strongest factor in SoFit Age.', value: (d) => d?.vo2max },
+  vo2max: { title: 'VO₂ max', unit: 'ml/kg/min', color: Colors.recoveryHigh, digits: 1, about: 'Cardio fitness estimate. The single strongest factor in Cirrus Age.', value: (d) => d?.vo2max },
   steps: { title: 'Steps', unit: '', color: Colors.strain, digits: 0, about: 'Total steps per day.', value: (d) => d?.steps },
   calories: { title: 'Calories', unit: 'kcal', color: Colors.age, digits: 0, about: 'Total calories burned, including BMR.', value: (d) => d?.calories },
   azm: { title: 'Active Zone Minutes', unit: '', color: Colors.recoveryMid, digits: 0, about: 'Fat burn minutes count once; cardio and peak minutes count double.', value: (d) => (d ? (d.azm_fat ?? 0) + (d.azm_cardio ?? 0) + (d.azm_peak ?? 0) : null) },

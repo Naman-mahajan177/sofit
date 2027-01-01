@@ -1,5 +1,5 @@
 import { getDb } from './db';
-import type { DailyField, DailyRow, HrMinute, ScoreRow, SleepRow, WorkoutRow } from './types';
+import type { CheckIn, DailyField, DailyRow, HrMinute, ScoreRow, SleepRow, WorkoutNote, WorkoutRow } from './types';
 
 // ---- key/value ----
 
@@ -90,10 +90,46 @@ export function getSleepRange(from: string, to: string, mainOnly = true): SleepR
 export function upsertWorkout(row: WorkoutRow) {
   getDb().runSync(
     `INSERT OR REPLACE INTO workouts (id, date, start, end, type, name, duration_s, calories, avg_hr, azm, distance_m,
-      zone_light_s, zone_moderate_s, zone_vigorous_s, zone_peak_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      zone_light_s, zone_moderate_s, zone_vigorous_s, zone_peak_s, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     row.id, row.date, row.start, row.end, row.type, row.name, row.duration_s, row.calories, row.avg_hr,
     row.azm, row.distance_m, row.zone_light_s, row.zone_moderate_s, row.zone_vigorous_s, row.zone_peak_s,
+    row.source ?? null,
   );
+}
+
+/** Swaps in a fresh set of workouts for [from, endExcl), so merged or deleted sessions don't linger. */
+export function replaceWorkouts(from: string, endExcl: string, rows: WorkoutRow[]) {
+  const db = getDb();
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM workouts WHERE date >= ? AND date < ?', from, endExcl);
+    rows.forEach(upsertWorkout);
+  });
+}
+
+export function saveNote(start: string, patch: Partial<Omit<WorkoutNote, 'start'>>) {
+  const old = getDb().getFirstSync<WorkoutNote>('SELECT * FROM workout_notes WHERE start = ?', start);
+  const next = { effort: null, strain: null, strength: 0, ...old, ...patch };
+  getDb().runSync(
+    'INSERT OR REPLACE INTO workout_notes (start, effort, strain, strength) VALUES (?, ?, ?, ?)',
+    start, next.effort, next.strain, next.strength,
+  );
+}
+
+/** Newest first. */
+export function getNotes(limit = 200): WorkoutNote[] {
+  return getDb().getAllSync<WorkoutNote>('SELECT * FROM workout_notes ORDER BY start DESC LIMIT ?', limit);
+}
+
+export function saveCheckIn(date: string, feel: number) {
+  getDb().runSync('INSERT OR REPLACE INTO checkins (date, feel) VALUES (?, ?)', date, feel);
+}
+
+export function getCheckIn(date: string): CheckIn | null {
+  return getDb().getFirstSync<CheckIn>('SELECT * FROM checkins WHERE date = ?', date);
+}
+
+export function getCheckIns(): CheckIn[] {
+  return getDb().getAllSync<CheckIn>('SELECT * FROM checkins ORDER BY date');
 }
 
 export function getWorkoutsRange(from: string, to: string): WorkoutRow[] {

@@ -12,6 +12,8 @@ export type Profile = {
   weightKg: number;
   /** Baseline nightly sleep need in minutes before strain and debt adjustments. */
   sleepBaselineMin: number;
+  /** Highest heart rate the user has actually seen; falls back to an age estimate. */
+  maxHr?: number | null;
 };
 
 export type AlertSettings = {
@@ -28,6 +30,7 @@ export type AlertSettings = {
 export type Settings = {
   aiModel: string;
   morningBrief: boolean;
+  workoutMessages: boolean;
   alerts: AlertSettings;
 };
 
@@ -36,6 +39,7 @@ export const DEFAULT_MODEL = 'z-ai/glm-5.3-flash';
 export const DEFAULT_SETTINGS: Settings = {
   aiModel: DEFAULT_MODEL,
   morningBrief: true,
+  workoutMessages: true,
   alerts: {
     enabled: true,
     rhrRiseBpm: 5,

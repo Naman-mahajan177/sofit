@@ -7,10 +7,10 @@ import { type Brief, ensureMorningBrief, getCachedBrief } from '@/ai/brief';
 import { BarChart } from '@/components/charts';
 import { Markdown } from '@/components/markdown';
 import { Ring } from '@/components/ring';
-import { Card, IconButton, Row, SectionHeader, Screen, T } from '@/components/ui';
+import { Card, Chip, IconButton, Row, SectionHeader, Screen, T } from '@/components/ui';
 import { DateNav, StatTile, TileGrid } from '@/components/widgets';
 import { Colors, recoveryColor, Spacing } from '@/constants/theme';
-import { getDaily, getDailyRange, getMainSleep, getRecentAlerts, getScore, getScoresRange } from '@/db/repo';
+import { getCheckIn, getDaily, getDailyRange, getMainSleep, getRecentAlerts, getScore, getScoresRange, saveCheckIn } from '@/db/repo';
 import { addDays, formatDuration, relativeTime, shortDay, today } from '@/lib/date';
 import { useData, useSync } from '@/lib/hooks';
 import { getSecret, SecretKeys } from '@/lib/secrets';
@@ -59,12 +59,15 @@ export default function Overview() {
       }),
       device: getStoredDevice(),
       lastSync: getLastSync(),
+      checkIn: getCheckIn(date),
       alerts: getRecentAlerts(3).filter((a) => Date.now() - a.ts < 3 * 86_400_000),
     };
   });
 
   const { score, details, day, sleep, base } = data;
-  const recovery = score?.recovery ?? null;
+  // Today's recovery stays hidden until the morning rating, so the score can't sway the answer.
+  const askFirst = date === today() && score?.recovery != null && data.checkIn == null;
+  const recovery = askFirst ? null : (score?.recovery ?? null);
   const tempDev = day?.temp_nightly != null && day.temp_baseline != null ? day.temp_nightly - day.temp_baseline : null;
 
   return (
@@ -74,6 +77,8 @@ export default function Overview() {
         <IconButton icon="settings-outline" onPress={() => router.push('/settings')} />
       </Row>
       <DateNav title="Overview" />
+
+      {askFirst && <CheckInCard date={date} />}
 
       <Card style={{ paddingVertical: Spacing.lg }}>
         <View style={styles.rings}>
@@ -99,11 +104,13 @@ export default function Overview() {
           </Pressable>
         </View>
         <T variant="caption" style={{ textAlign: 'center', marginTop: Spacing.md }}>
-          {recoveryCaption(recovery, details.recovery?.baselineDays ?? 0, details.recovery?.hrvZ ?? null)}
+          {askFirst
+            ? 'Recovery is ready. Rate how you feel to see it.'
+            : recoveryCaption(recovery, details.recovery?.baselineDays ?? 0, details.recovery?.hrvZ ?? null)}
         </T>
       </Card>
 
-      {date === today() && <BriefCard />}
+      {date === today() && !askFirst && <BriefCard />}
 
       {data.alerts.map((a) => (
         <Card key={a.id} style={{ borderColor: Colors.recoveryMid, gap: 4 }}>
@@ -163,6 +170,30 @@ export default function Overview() {
 
       <DeviceCard device={data.device} lastSyncAt={data.lastSync?.at ?? null} errors={data.lastSync?.errors ?? []} syncing={syncing} />
     </Screen>
+  );
+}
+
+function CheckInCard({ date }: { date: string }) {
+  const bumpData = useAppStore((s) => s.bumpData);
+  const save = (feel: number) => {
+    saveCheckIn(date, feel);
+    bumpData();
+  };
+  return (
+    <Card style={{ gap: Spacing.sm }}>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <T variant="heading">How recovered do you feel?</T>
+        <Pressable onPress={() => save(0)} hitSlop={10}>
+          <T variant="caption">Skip</T>
+        </Pressable>
+      </Row>
+      <Row>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Chip key={n} label={String(n)} onPress={() => save(n)} />
+        ))}
+      </Row>
+      <T variant="caption">1 is wrecked, 5 is great.</T>
+    </Card>
   );
 }
 

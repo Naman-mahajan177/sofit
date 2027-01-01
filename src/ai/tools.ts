@@ -71,7 +71,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     function: {
       name: 'get_bio_age',
       description:
-        'SoFit Age (biological age estimate) with each contributing factor, its value, target and years added or removed, plus pace of aging.',
+        'Cirrus Age (biological age estimate) with each contributing factor, its value, target and years added or removed, plus pace of aging.',
       parameters: { type: 'object', properties: {} },
     },
   },

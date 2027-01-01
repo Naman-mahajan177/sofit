@@ -6,17 +6,24 @@ export const Channels = {
   alarm: 'alarm',
   health: 'health',
   reminders: 'reminders',
+  workouts: 'workouts',
 } as const;
 
 export const ALARM_CATEGORY = 'alarm';
+export const WORKOUT_CATEGORY = 'workout';
 
-let configured = false;
+let configured: Promise<void> | null = null;
 
 /** Channels, categories and the foreground handler. Safe to call more than once. */
-export async function configureNotifications() {
-  if (configured) return;
-  configured = true;
+export function configureNotifications(): Promise<void> {
+  configured ??= configure().catch((e) => {
+    configured = null;
+    throw e;
+  });
+  return configured;
+}
 
+async function configure() {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
@@ -43,11 +50,21 @@ export async function configureNotifications() {
       name: 'Bedtime reminders',
       importance: AndroidImportance.DEFAULT,
     });
+    await Notifications.setNotificationChannelAsync(Channels.workouts, {
+      name: 'Workout summaries',
+      importance: AndroidImportance.HIGH,
+    });
   }
 
   await Notifications.setNotificationCategoryAsync(ALARM_CATEGORY, [
     { identifier: 'snooze', buttonTitle: 'Snooze 9 min', options: { opensAppToForeground: false } },
     { identifier: 'dismiss', buttonTitle: 'Dismiss', options: { opensAppToForeground: false, isDestructive: true } },
+  ]);
+  // These open the app: a button handled while the app is closed isn't guaranteed to be saved.
+  await Notifications.setNotificationCategoryAsync(WORKOUT_CATEGORY, [
+    { identifier: 'easy', buttonTitle: 'Easy', options: { opensAppToForeground: true } },
+    { identifier: 'medium', buttonTitle: 'Medium', options: { opensAppToForeground: true } },
+    { identifier: 'hard', buttonTitle: 'Hard', options: { opensAppToForeground: true } },
   ]);
 }
 

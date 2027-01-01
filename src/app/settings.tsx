@@ -1,7 +1,7 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, Pressable, Share, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { fetchModels, type ModelInfo } from '@/ai/openrouter';
 import { signOut } from '@/api/auth';
@@ -10,6 +10,7 @@ import { Button, Card, Chip, Divider, Row, SectionHeader, Screen, T } from '@/co
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { resetDatabase } from '@/db/db';
 import { addDays, relativeTime, today } from '@/lib/date';
+import { buildExport } from '@/lib/export';
 import { useSync } from '@/lib/hooks';
 import { getSecret, SecretKeys, setSecret } from '@/lib/secrets';
 import { MONITOR_TASK, registerMonitorTask, unregisterMonitorTask } from '@/monitor/backgroundTask';
@@ -66,10 +67,20 @@ export default function SettingsScreen() {
       <SectionHeader title="Monitoring" />
       <MonitoringSettings alerts={settings.alerts} onChange={(alerts) => updateSettings({ alerts })} />
 
+      <Card>
+        <ToggleRow
+          label="Workout messages"
+          caption="About 30 min after a workout ends, once its heart rate has synced. Walks and sessions under 20 min are skipped."
+          value={settings.workoutMessages}
+          onChange={(workoutMessages) => updateSettings({ workoutMessages })}
+        />
+      </Card>
+
       <SectionHeader title="Data" />
       <Card style={{ gap: Spacing.sm }}>
         <T variant="caption">Last app sync {relativeTime(getLastSync()?.at)}</T>
         <Button title="Sync now" kind="secondary" loading={syncing} onPress={() => sync()} />
+        <Button title="Export my data" kind="secondary" onPress={() => Share.share({ title: 'Cirrus data', message: buildExport() }).catch(() => {})} />
         <Button
           title="Re-download 90 days"
           kind="secondary"
