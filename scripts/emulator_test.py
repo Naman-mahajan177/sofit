@@ -35,10 +35,6 @@ def tap(n):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
     adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
 
-def swipe(down=True):
-    y = ('1800', '900') if down else ('900', '1800')
-    adb('shell', 'input', 'swipe', '500', y[0], '500', y[1], '400'); time.sleep(1.5)
-
 def box(n):
     return list(map(int, re.findall(r'-?\d+', n.get('bounds'))))
 
@@ -48,22 +44,34 @@ def matching(text):
     return sorted(both, key=lambda n: 'Button' not in (n.get('class') or ''))
 
 def reach(text):
-    """Scrolls until the text sits clear of the top edge and of the menu at the bottom, and has stopped moving.
-    Android also lists what is off screen, with its bottom above its top, so being listed is not being visible."""
-    for _ in range(30):
-        found = matching(text)
-        if not found:
-            swipe(); continue
-        x1, y1, x2, y2 = box(found[0])
-        if y2 - y1 >= 20 and y1 >= 220 and y2 <= 2060:
-            again = matching(text)
-            if again and box(again[0]) == [x1, y1, x2, y2]:
-                return again[0]
-            continue
-        # What is above comes back with a negative bottom, what is below with a top past the screen.
-        up = y2 < 220 or (y1 < 220 and y2 <= 2060)
-        adb('shell', 'input', 'swipe', '500', '900' if up else '1500', '500', '1500' if up else '900', '700'); time.sleep(1.2)
-    return find(text, tries=1)
+    """Looks down the page from where it is, then once more from the top, until the text sits clear of the top edge and of
+    the menu at the bottom and has stopped moving. Android lists what is off screen too, and where it says that is can't be
+    trusted, so the direction is never guessed from it."""
+    seen = None
+    for top_first in (False, True):
+        if top_first:
+            for _ in range(30):
+                before = places(); pull('900', '1700')
+                if places() == before:
+                    break
+        for _ in range(40):
+            for n in matching(text):
+                x1, y1, x2, y2 = seen = box(n)
+                if y2 - y1 >= 20 and y1 >= 220 and y2 <= 2060:
+                    time.sleep(0.5)
+                    if any(box(m) == seen for m in matching(text)):
+                        return n
+            before = places(); pull('1500', '900')
+            if places() == before:
+                break
+    shot('9-not-reached'); print('LAST SEEN AT:', seen, 'ON SCREEN:', [n.get('text') for n in nodes() if n.get('text')])
+    raise SystemExit(f'FAIL: could not scroll to "{text}"')
+
+def places():
+    return [n.get('bounds') for n in nodes()]
+
+def pull(a, b):
+    adb('shell', 'input', 'swipe', '500', a, '500', b, '700'); time.sleep(1.2)
 
 def scroll_to(text):
     return reach(text)
@@ -78,7 +86,7 @@ def press(text, then):
             if matching(then):
                 return matching(then)[0]
             time.sleep(1)
-    print('ON SCREEN:', [n.get('text') for n in nodes() if n.get('text')])
+    shot('9-tap-failed'); print('ON SCREEN:', [n.get('text') for n in nodes() if n.get('text')])
     raise SystemExit(f'FAIL: tapping "{text}" did not bring up "{then}"')
 
 DOCK = ('^Day$', '^Trends$', '^Coach$', '^Settings$')
