@@ -1,0 +1,119 @@
+diff --git a/app.json b/app.json
+index ced99c2..7a195ae 100644
+--- a/app.json
++++ b/app.json
+@@ -2,7 +2,7 @@
+   "expo": {
+     "name": "Cirrus",
+     "slug": "sofit",
+-    "version": "2.1.1",
++    "version": "2.1.2",
+     "orientation": "portrait",
+     "icon": "./assets/images/icon.png",
+     "scheme": "sofit",
+@@ -15,7 +15,7 @@
+     },
+     "android": {
+       "package": "com.sofit.app",
+-      "versionCode": 7,
++      "versionCode": 8,
+       "adaptiveIcon": {
+         "backgroundColor": "#07090C",
+         "foregroundImage": "./assets/images/android-icon-foreground.png",
+diff --git a/package-lock.json b/package-lock.json
+index 990c4f9..c8027e8 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "sofit",
+-  "version": "2.1.1",
++  "version": "2.1.2",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "sofit",
+-      "version": "2.1.1",
++      "version": "2.1.2",
+       "hasInstallScript": true,
+       "dependencies": {
+         "@expo/ui": "~58.0.23",
+diff --git a/package.json b/package.json
+index ff09a2f..736636b 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "sofit",
+-  "version": "2.1.1",
++  "version": "2.1.2",
+   "main": "expo-router/entry",
+   "dependencies": {
+     "@expo/ui": "~58.0.23",
+diff --git a/scripts/emulator_test.py b/scripts/emulator_test.py
+index c36de6e..77fd7b2 100644
+--- a/scripts/emulator_test.py
++++ b/scripts/emulator_test.py
+@@ -80,7 +80,7 @@ def press(text, then):
+     """Taps something and waits for what it should bring up. A tap can land while the page is still settling."""
+     for _ in range(3):
+         # The menu at the bottom never scrolls, so it is tapped where it is.
+-        dock = [n for n in matching(text) if box(n)[1] > 2060 and box(n)[3] > box(n)[1]] if text in DOCK else []
++        dock = docked(text) if text in DOCK else []
+         tap(dock[0] if dock else reach(text))
+         for _ in range(8):
+             if matching(then):
+@@ -89,6 +89,9 @@ def press(text, then):
+     shot('9-tap-failed'); print('ON SCREEN:', [n.get('text') for n in nodes() if n.get('text')])
+     raise SystemExit(f'FAIL: tapping "{text}" did not bring up "{then}"')
+ 
++def docked(text):
++    return [n for n in matching(text) if box(n)[1] > 2060 and box(n)[3] > box(n)[1]]
++
+ DOCK = ('^Day$', '^Trends$', '^Coach$', '^Settings$')
+ 
+ def launch():
+@@ -188,15 +191,22 @@ else:
+     if shown and low > 1700:
+         raise SystemExit('FAIL: the keyboard covers the question box')
+     print('PASS: the question box stays above the keyboard')
+-    # The first press may only put the keyboard away.
+-    for _ in range(3):
+-        if matching('^Previous day$'):
++    # The menu is hidden while the keyboard is up, and the first press of back only puts the keyboard away.
++    for _ in range(4):
++        if docked('^Settings$'):
+             break
+-        back(); time.sleep(1.5)
++        back(); time.sleep(2)
++    else:
++        shot('9-no-menu'); raise SystemExit('FAIL: the menu did not come back after the keyboard was closed')
++    print('PASS: the menu comes back once the keyboard is closed')
+ 
+     press('^Settings$', '^Notifications$'); shot('6-d-settings')
+     press('Send a test message', 'Check your notifications'); shot('6-d-messages')
+-    if 'workout messages work' not in adb('shell', 'dumpsys', 'notification', '--noredact'):
++    for _ in range(10):
++        if 'workout messages work' in adb('shell', 'dumpsys', 'notification', '--noredact'):
++            break
++        time.sleep(2)
++    else:
+         raise SystemExit('FAIL: test message not delivered')
+     print('PASS: test message delivered')
+     press('^Mistral$', 'Mistral.*key|key.*Mistral'); shot('6-d-ai')
+diff --git a/src/ui/Shell.tsx b/src/ui/Shell.tsx
+index 2627ab4..147a27c 100644
+--- a/src/ui/Shell.tsx
++++ b/src/ui/Shell.tsx
+@@ -140,8 +140,9 @@ export function Shell() {
+     else if ('leave' in m) BackHandler.exitApp();
+   };
+ 
++  // The height given for the keyboard leaves out the strip for gestures below it.
+   return (
+-    <View style={{ flex: 1, backgroundColor: '#08162e', paddingBottom: keyboard }}>
++    <View style={{ flex: 1, backgroundColor: '#08162e', paddingBottom: keyboard && keyboard + safe.bottom }}>
+       <StatusBar style={dark ? 'light' : 'dark'} />
+       <WebView<object>
+         key={run}
