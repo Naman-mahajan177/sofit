@@ -1,0 +1,34 @@
+diff --git a/scripts/emulator_test.py b/scripts/emulator_test.py
+index 22ca24c..d94c055 100644
+--- a/scripts/emulator_test.py
++++ b/scripts/emulator_test.py
+@@ -124,7 +124,7 @@ else:
+     tap(find('Ask again')); print('OFFLINE:', find('reach OpenRouter').get('text')); shot('6-c-coach-offline')
+     adb('shell', 'svc', 'wifi', 'enable'); adb('shell', 'svc', 'data', 'enable')
+ 
+-    tap(find('^Overview$')); time.sleep(1); swipe(False); swipe(False)
++    adb('shell', 'am', 'force-stop', PKG); launch(); find('^Overview$'); time.sleep(3)
+     tap(find('^Settings$')); find('AI coach'); time.sleep(1); shot('6-d-settings')
+     tap(find('^Gemini$')); find('Gemini key'); shot('6-d-gemini')
+     tap(scroll_to('Send a test message')); find('Check your notifications'); shot('6-d-messages')
+diff --git a/src/lib/hooks.ts b/src/lib/hooks.ts
+index 0a438c2..5bb74ec 100644
+--- a/src/lib/hooks.ts
++++ b/src/lib/hooks.ts
+@@ -4,6 +4,7 @@ import { Alert } from 'react-native';
+ import { ensureMorningBrief } from '@/ai/brief';
+ import { AuthRequiredError } from '@/api/auth';
+ import { runMonitorChecks } from '@/monitor/backgroundTask';
++import { SELF_TEST } from '@/lib/selftest';
+ import { useAppStore } from '@/store/settings';
+ import { syncAll } from '@/sync/syncEngine';
+ import { checkWorkouts } from '@/workouts/postWorkout';
+@@ -24,6 +25,8 @@ export function useSync() {
+ 
+   const sync = useCallback(
+     async (opts: { full?: boolean; quiet?: boolean } = {}) => {
++      // The emulator build has no Google account, and a failed sign-in would throw it back to setup.
++      if (SELF_TEST) return null;
+       setSyncing(true);
+       try {
+         const result = await syncAll({ full: opts.full });
