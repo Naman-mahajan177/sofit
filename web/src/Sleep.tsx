@@ -11,7 +11,7 @@ const LANES: SleepStageType[] = ['AWAKE', 'REM', 'LIGHT', 'DEEP'];
 const lane = (t: SleepStageType) => (t === 'RESTLESS' ? 0 : t === 'ASLEEP' ? 2 : LANES.indexOf(t));
 const LANE_NAMES = ['Awake', 'REM', 'Light', 'Deep'];
 
-export function SleepSection({ d }: { d: Day }) {
+export function SleepSection({ d, onPlan }: { d: Day; onPlan?: () => void }) {
   const { sleep, stages, score, details } = d;
   const isToday = d.date === today();
   if (!sleep) {
@@ -20,6 +20,11 @@ export function SleepSection({ d }: { d: Day }) {
         <div className="band-head">
           <h2>Sleep</h2>
           <p className="lead">{isToday ? 'Last night hasn’t arrived yet. Open Google Health on your phone and it will show up here.' : 'No sleep was recorded for this night.'}</p>
+          {onPlan && isToday && (
+            <button className="pill soft plan" onClick={onPlan}>
+              Tonight’s plan and alarms
+            </button>
+          )}
         </div>
         <Nights d={d} />
       </section>
@@ -50,6 +55,11 @@ export function SleepSection({ d }: { d: Day }) {
             </div>
           ))}
         </dl>
+        {onPlan && isToday && (
+          <button className="pill soft plan" onClick={onPlan}>
+            Tonight’s plan and alarms
+          </button>
+        )}
       </div>
       <div className="band-body">
         {stages.length > 0 && <Night d={d} />}

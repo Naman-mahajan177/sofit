@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 
 /** What the cookie holds. It is encrypted, so the browser can carry it but not read it. */
-export type Session = { refresh: string; access: string; expires: number };
-type Pending = { state: string; verifier: string; at: number };
+export type Session = { version: string; access: string; expires: number; remember: boolean; since: number };
+/** Kept while the user is on Google's page. `password` is the scrambled new password, if one was chosen. */
+type Pending = { state: string; verifier: string; at: number; remember: boolean; password?: string };
 
 export const SCOPES = [
   'openid',
@@ -16,6 +17,8 @@ export const SCOPES = [
 const SESSION = '__Host-cirrus';
 const PENDING = '__Host-cirrus-login';
 const YEAR = 365 * 86_400;
+/** Without "remember me" the cookie goes when the browser closes, and stops working after this long anyway. */
+const SHORT = 12 * 3_600_000;
 
 export const config = () => ({
   id: (process.env.GOOGLE_CLIENT_ID ?? '').trim(),
@@ -53,12 +56,15 @@ const cookies = (req: Request) =>
     }),
   );
 
-const cookie = (name: string, value: string, maxAge: number) =>
-  `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+const cookie = (name: string, value: string, maxAge: number | null) =>
+  `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax${maxAge == null ? '' : `; Max-Age=${maxAge}`}`;
 
-export const sessionCookie = (s: Session) => cookie(SESSION, seal(s, 'session'), YEAR);
+export const sessionCookie = (s: Session) => cookie(SESSION, seal(s, 'session'), s.remember ? YEAR : null);
 export const clearSession = () => cookie(SESSION, '', 0);
-export const readSession = (req: Request) => unseal<Session>(cookies(req)[SESSION], 'session');
+export function readSession(req: Request): Session | null {
+  const s = unseal<Session>(cookies(req)[SESSION], 'session');
+  return s?.version && (s.remember || Date.now() - s.since < SHORT) ? s : null;
+}
 
 export const pendingCookie = (p: Pending) => cookie(PENDING, seal(p, 'login'), 600);
 export const clearPending = () => cookie(PENDING, '', 0);
@@ -83,18 +89,28 @@ export async function token(params: Record<string, string>): Promise<{ status: n
   return { status: res.status, body: (await res.json().catch(() => ({}))) as TokenReply };
 }
 
-/** A session with a working access token. 'gone' means Google ended it and the user has to sign in again. */
-export async function fresh(session: Session, force = false): Promise<{ session: Session; renewed: boolean } | 'gone' | 'unavailable'> {
-  if (!force && session.expires - Date.now() > 120_000) return { session, renewed: false };
-  const { status, body } = await token({ grant_type: 'refresh_token', refresh_token: session.refresh }).catch(() => ({ status: 503, body: {} as TokenReply }));
-  if (body.access_token) {
-    return {
-      renewed: true,
-      session: { refresh: body.refresh_token ?? session.refresh, access: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000 },
-    };
-  }
-  return status === 400 || status === 401 ? 'gone' : 'unavailable';
-}
-
 /** Blocks requests made by other websites on the user's behalf. */
 export const fromOurPage = (req: Request) => req.headers.get('x-cirrus') === '1' && ['same-origin', null].includes(req.headers.get('sec-fetch-site'));
+
+/** Starts Google's sign-in page. The cookie proves that whoever comes back is whoever left. */
+export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'password'>): { url: string; cookie: string } {
+  const state = random();
+  const verifier = random();
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.search = new URLSearchParams({
+    client_id: config().id,
+    redirect_uri: redirectUri(req),
+    response_type: 'code',
+    scope: SCOPES.join(' '),
+    state,
+    code_challenge: challenge(verifier),
+    code_challenge_method: 'S256',
+    // Both are needed for Google to hand out a token that renews itself.
+    access_type: 'offline',
+    prompt: 'consent',
+    ...(config().allowed.length === 1 ? { login_hint: config().allowed[0] } : {}),
+  }).toString();
+  return { url: url.toString(), cookie: pendingCookie({ state, verifier, at: Date.now(), ...extra }) };
+}
+
+export const ready = () => !!(config().id && config().secret && config().allowed.length);

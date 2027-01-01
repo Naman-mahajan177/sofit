@@ -35,7 +35,10 @@ export async function postStream(
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    if (!res.ok || !res.body) throw new AiError(res.status, await errorMessage(res));
+    if (!res.ok || !res.body) {
+      const raw = await res.text().catch(() => '');
+      throw new AiError(res.status, errorMessage(res.status, raw), raw);
+    }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -66,12 +69,14 @@ export async function postStream(
   }
 }
 
-async function errorMessage(res: { status: number; text: () => Promise<string> }): Promise<string> {
+function errorMessage(status: number, raw: string): string {
   try {
-    const parsed = JSON.parse(await res.text()) as { error?: { message?: string } } | { error?: { message?: string } }[];
-    const body = Array.isArray(parsed) ? parsed[0] : parsed;
-    return body?.error?.message ?? `Error ${res.status}`;
+    const parsed = JSON.parse(raw) as unknown;
+    // Google and OpenRouter nest the message; Mistral puts it at the top as "message" or "detail".
+    const body = (Array.isArray(parsed) ? parsed[0] : parsed) as { error?: { message?: string }; message?: unknown; detail?: unknown } | null;
+    const text = body?.error?.message ?? body?.message ?? body?.detail;
+    return typeof text === 'string' && text ? text : `Error ${status}`;
   } catch {
-    return `Error ${res.status}`;
+    return `Error ${status}`;
   }
 }

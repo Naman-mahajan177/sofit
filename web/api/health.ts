@@ -1,4 +1,5 @@
-import { fresh, fromOurPage, readSession, sessionCookie } from './_session.js';
+import { fresh } from './_renew.js';
+import { fromOurPage, readSession, sessionCookie } from './_session.js';
 
 /** The only Google Health calls that get through. All of them read. */
 const READS: [string, RegExp][] = [

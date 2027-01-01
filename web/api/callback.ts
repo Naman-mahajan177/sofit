@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+
+import { readAccount, writeAccount } from './_account.js';
 import { clearPending, config, readPending, redirectUri, SCOPES, sessionCookie, token } from './_session.js';
 
 export async function GET(req: Request): Promise<Response> {
@@ -18,11 +21,24 @@ export async function GET(req: Request): Promise<Response> {
 
   // Straight from Google over HTTPS in answer to our secret, so the contents can be trusted without checking the signature.
   const claims = JSON.parse(Buffer.from(body.id_token.split('.')[1], 'base64url').toString('utf8')) as { email?: string; email_verified?: boolean };
-  if (!claims.email_verified || !config().allowed.includes((claims.email ?? '').toLowerCase())) {
+  const email = (claims.email ?? '').toLowerCase();
+  if (!claims.email_verified || !config().allowed.includes(email)) {
     await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: body.refresh_token }) }).catch(() => {});
     return home('account');
   }
   const granted = new Set((body.scope ?? '').split(' '));
   if (SCOPES.some((s) => s.startsWith('https://') && !granted.has(s))) return home('permissions');
-  return home(undefined, sessionCookie({ refresh: body.refresh_token, access: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000 }));
+
+  try {
+    const old = await readAccount();
+    const version = pending.password || !old ? randomUUID() : old.version;
+    await writeAccount({ ...old, email, password: pending.password ?? old?.password, refresh: body.refresh_token, version, fails: 0, lockedUntil: 0 });
+    return home(
+      undefined,
+      sessionCookie({ version, access: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000, remember: pending.remember, since: Date.now() }),
+    );
+  } catch (e) {
+    console.error('account storage', (e as Error).message);
+    return home('storage');
+  }
 }

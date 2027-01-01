@@ -1,31 +1,12 @@
 import * as Notifications from 'expo-notifications';
 import { Linking, Platform } from 'react-native';
 
-import { getScore, kvGet, kvSet } from '@/db/repo';
-import { today } from '@/lib/date';
+import { kvSet } from '@/db/repo';
 import { ALARM_CATEGORY, Channels } from '@/lib/notifications';
-import { sleepDebtAfter } from '@/scores/compute';
-import { sleepNeed } from '@/scores/sleep';
-import type { Profile } from '@/store/settings';
 
-export type Alarm = {
-  id: string;
-  hour: number;
-  minute: number;
-  /** 1 = Sunday … 7 = Saturday. Empty means ring once. */
-  weekdays: number[];
-  enabled: boolean;
-  label: string;
-  notificationIds: string[];
-};
-
-export type BedtimeReminder = { enabled: boolean; hour: number; minute: number; notificationId: string | null };
+import { type Alarm, type BedtimeReminder, loadAlarms, loadBedtimeReminder } from './plan';
 
 const SNOOZE_MINUTES = 9;
-
-export function loadAlarms(): Alarm[] {
-  return kvGet<Alarm[]>('alarms', []);
-}
 
 function saveAlarms(alarms: Alarm[]) {
   kvSet('alarms', alarms);
@@ -127,10 +108,6 @@ export async function snooze(alarmId: string | undefined) {
 
 // ---- bedtime ----
 
-export function loadBedtimeReminder(): BedtimeReminder {
-  return kvGet<BedtimeReminder>('bedtime', { enabled: false, hour: 22, minute: 30, notificationId: null });
-}
-
 export async function saveBedtimeReminder(r: BedtimeReminder): Promise<BedtimeReminder> {
   const prev = loadBedtimeReminder();
   if (prev.notificationId) await cancelIds([prev.notificationId]);
@@ -153,19 +130,6 @@ export async function saveBedtimeReminder(r: BedtimeReminder): Promise<BedtimeRe
   const next = { ...r, notificationId };
   kvSet('bedtime', next);
   return next;
-}
-
-/** Tonight's sleep need from today's strain and the last three nights. */
-export function tonightSleepNeed(profile: Profile): { need: number; debt: number; strain: number | null } {
-  const date = today();
-  const debt = sleepDebtAfter(date, profile);
-  const strain = getScore(date)?.strain ?? null;
-  return { need: sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: strain, debtMin: debt }), debt, strain };
-}
-
-/** Bedtime (minutes of day) so that `need` minutes asleep end at the wake time, allowing time to fall asleep. */
-export function suggestedBedtime(wakeMinutes: number, needMinutes: number, latencyMinutes = 15): number {
-  return (((wakeMinutes - needMinutes - latencyMinutes) % 1440) + 1440) % 1440;
 }
 
 /** Opens the Google Health (formerly Fitbit) app so the band's Smart Wake can be set there. */

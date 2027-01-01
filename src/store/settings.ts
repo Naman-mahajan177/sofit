@@ -28,10 +28,14 @@ export type AlertSettings = {
 };
 
 export type Settings = {
-  aiProvider: 'openrouter' | 'gemini';
+  /** Who is asked first. */
+  aiProvider: 'openrouter' | 'gemini' | 'mistral';
+  /** Ask the next saved AI when one has reached its limit. */
+  aiSwitch: boolean;
   /** OpenRouter model. */
   aiModel: string;
   geminiModel: string;
+  mistralModel: string;
   morningBrief: boolean;
   workoutMessages: boolean;
   alerts: AlertSettings;
@@ -43,8 +47,10 @@ const OLD_DEFAULT_MODEL = 'z-ai/glm-5.3-flash';
 
 export const DEFAULT_SETTINGS: Settings = {
   aiProvider: 'openrouter',
+  aiSwitch: true,
   aiModel: DEFAULT_MODEL,
   geminiModel: 'gemini-3.5-flash-lite',
+  mistralModel: 'mistral-medium-latest',
   morningBrief: true,
   workoutMessages: true,
   alerts: {

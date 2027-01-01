@@ -104,6 +104,6 @@ export function resetDatabase() {
   getDb().execSync(`
     DELETE FROM daily; DELETE FROM sleep; DELETE FROM workouts; DELETE FROM hr_minutes;
     DELETE FROM scores; DELETE FROM alerts; DELETE FROM chat;
-    DELETE FROM kv WHERE key LIKE 'sync:%' OR key LIKE 'brief:%' OR key = 'device';
+    DELETE FROM kv WHERE key LIKE 'sync:%' OR key LIKE 'brief%' OR key = 'device';
   `);
 }

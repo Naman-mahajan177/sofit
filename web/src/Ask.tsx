@@ -4,7 +4,7 @@ import { runAgent } from '@/ai/agent';
 import { type Brief, ensureMorningBrief, getCachedBrief } from '@/ai/brief';
 import { explainAiError } from '@/ai/errors';
 import { coachSystemPrompt } from '@/ai/prompts';
-import { type Ai, getAi, modelName, PROVIDERS } from '@/ai/providers';
+import { type Ai, getAis, modelName, restingUntil } from '@/ai/providers';
 import { cleanAiText } from '@/ai/text';
 import { runTool, TOOL_DEFINITIONS } from '@/ai/tools';
 import { addChatMessage, clearChat, getChatHistory, getMainSleep, getScore } from '@/db/repo';
@@ -12,6 +12,7 @@ import { today } from '@/lib/date';
 import { type Profile, useAppStore } from '@/store/settings';
 
 import { useRead } from './data';
+import { PHONE, sure, useBack } from './platform';
 
 const DOING: Record<string, string> = {
   get_daily_metrics: 'Reading your days',
@@ -27,8 +28,10 @@ type Turn = { q: string; a: string; failed?: string };
 export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile; sample: boolean; onClose: () => void; onSettings: () => void }) {
   const settings = useAppStore((s) => s.settings);
   const bump = useAppStore((s) => s.bumpData);
-  const service = PROVIDERS[settings.aiProvider].name;
-  const [ai, setAi] = useState<Ai | null | undefined>(undefined);
+  const [ais, setAis] = useState<Ai[] | null>(null);
+  /** Whoever answers next, for the line under the title. */
+  const [answering, setAnswering] = useState<Ai | null>(null);
+  const ai = ais?.length ? (answering ?? ais.find((a) => !restingUntil(a)) ?? ais[0]) : ais && null;
   const [turns, setTurns] = useState<Turn[]>(() => {
     const out: Turn[] = [];
     for (const m of getChatHistory()) {
@@ -49,15 +52,20 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
   const slept = useRead(() => getMainSleep(today()) != null);
 
   useEffect(() => {
-    getAi(settings).then(setAi);
+    getAis(settings).then((all) => {
+      setAis(all);
+      setAnswering(null);
+    });
   }, [settings]);
   useEffect(() => {
-    box.current?.focus();
-  }, [ai]);
+    // On a phone this would throw the keyboard over the answers.
+    if (!PHONE) box.current?.focus();
+  }, [ais]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
   }, [turns, doing]);
   useEffect(() => () => abort.current?.abort(), []);
+  useBack(onClose);
 
   const write = async () => {
     setBriefing(true);
@@ -66,14 +74,14 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
       await ensureMorningBrief(profile, settings, true);
       bump();
     } catch (e) {
-      setBriefError(explainAiError(e, service));
+      setBriefError(explainAiError(e));
     }
     setBriefing(false);
   };
 
   const ask = async (raw: string) => {
     const q = raw.trim();
-    if (!q || doing || !ai) return;
+    if (!q || doing || !ais?.length) return;
     const before = turns.filter((t) => !t.failed);
     const set = (patch: Partial<Turn>) => setTurns((t) => [...t.slice(0, -1), { ...t[t.length - 1], ...patch }]);
     setText('');
@@ -83,7 +91,13 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
     let streamed = '';
     try {
       const a = await runAgent({
-        ...ai,
+        ais,
+        onSwitch: (to) => {
+          streamed = '';
+          set({ a: '' });
+          setAnswering(to);
+          setDoing(`Asking ${modelName(to.model)} instead`);
+        },
         messages: [
           { role: 'system', content: coachSystemPrompt(profile) },
           ...before.slice(-6).flatMap((t) => [{ role: 'user' as const, content: t.q }, { role: 'assistant' as const, content: t.a }]),
@@ -105,7 +119,7 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
       addChatMessage('user', q);
       addChatMessage('assistant', a);
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') set({ failed: explainAiError(e, service) });
+      if ((e as Error).name !== 'AbortError') set({ failed: explainAiError(e) });
       else set({ failed: 'Stopped.' });
     }
     setDoing(null);
@@ -123,8 +137,8 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
           {turns.length > 0 && (
             <button
               className="text-button"
-              onClick={() => {
-                if (!confirm('Delete this conversation from this browser?')) return;
+              onClick={async () => {
+                if (!(await sure('Delete this chat?', `It is only kept ${PHONE ? 'on this phone' : 'in this browser'}.`, 'Delete'))) return;
                 clearChat();
                 setTurns([]);
               }}>
@@ -142,7 +156,7 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
             <p className="lead">
               {sample
                 ? 'With an AI key, the coach answers questions from your own numbers: why you slept badly, how hard to train, what changed this week.'
-                : 'The coach answers from your own numbers. It needs the AI key you use on your phone, pasted once into this browser.'}
+                : 'The coach answers from your own numbers. It needs a free AI key, pasted in once.'}
             </p>
             <button className="pill" onClick={onSettings}>
               Add a key

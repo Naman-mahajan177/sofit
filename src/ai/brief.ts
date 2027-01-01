@@ -4,7 +4,7 @@ import type { Profile, Settings } from '@/store/settings';
 
 import { runAgent } from './agent';
 import { coachSystemPrompt, morningBriefPrompt } from './prompts';
-import { getAi } from './providers';
+import { getAis } from './providers';
 import { dropUnscoredRecovery } from './text';
 import { runTool, TOOL_DEFINITIONS } from './tools';
 
@@ -27,12 +27,12 @@ export async function ensureMorningBrief(profile: Profile, settings: Settings, f
   if (cached && !force) return cached;
   if (!settings.morningBrief && !force) return null;
   if (!getMainSleep(date)) return null;
-  const ai = await getAi(settings);
-  if (!ai) return null;
+  const ais = await getAis(settings);
+  if (!ais.length) return null;
   const scored = getScore(date)?.recovery != null;
 
   const text = await runAgent({
-    ...ai,
+    ais,
     messages: [
       { role: 'system', content: coachSystemPrompt(profile) },
       { role: 'user', content: morningBriefPrompt(scored) },

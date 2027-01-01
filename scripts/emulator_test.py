@@ -59,10 +59,15 @@ def alive(label):
         raise SystemExit(f'FAIL: {label}')
     print('PASS:', label)
 
+def back():
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+
 def clear_logs():
     adb('logcat', '-c'); adb('logcat', '-b', 'crash', '-c')
 
 mode = sys.argv[1]
+# The moving sky is drawn in software on the test machine, which starves everything else. This asks for less motion.
+adb('shell', 'settings', 'put', 'global', 'animator_duration_scale', '0')
 if mode == 'release':
     old, new = sys.argv[2:4]
     clear_logs(); adb('install', old); launch(); time.sleep(20); alive('old version starts')
@@ -75,16 +80,16 @@ if mode == 'release':
 else:
     clear_logs(); adb('install', sys.argv[2])
     # Notifications are still blocked here, as on a phone where the permission was refused.
-    launch(); find('How recovered do you feel'); find('blocking notifications'); shot('2-overview-blocked'); alive('overview with data')
-    print('PASS: says so when notifications are blocked')
+    launch(); find('How do you feel'); shot('2-day-blocked'); alive('the day with data')
     tap(find('^4 of 5$')); time.sleep(3); shot('3-after-rating')
-    if any('Rate how you feel' in (n.get('text') or '') for n in nodes()):
+    if any('How do you feel' in (n.get('text') or '') for n in nodes()):
         raise SystemExit('FAIL: recovery still hidden after rating')
     print('PASS: rating reveals recovery')
+    scroll_to('Android is blocking notifications'); shot('3-blocked'); print('PASS: says so when notifications are blocked')
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(2)
     adb('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS')
     launch(); time.sleep(8)
-    if any('blocking notifications' in (n.get('text') or '') for n in nodes()):
+    if any('is blocking notifications' in (n.get('text') or '') for n in nodes()):
         raise SystemExit('FAIL: still says blocked after notifications were allowed')
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
     adb('shell', 'am', 'kill', PKG); time.sleep(3)
@@ -96,9 +101,8 @@ else:
     except SystemExit:
         tap(find('expand')); time.sleep(2); hard = find('^hard$')
     tap(hard); time.sleep(20); shot('5-strain')
-    find('Day strain')
-    print('SAVED:', scroll_to('Effort 9/10').get('text')); shot('5-effort')
-    scroll_to('^HIIT$', down=False); find('How hard was it'); shot('5-hiit'); alive('effort button after the app was closed')
+    print('SAVED:', scroll_to('Effort 9 of 10').get('text')); shot('5-effort')
+    scroll_to('How hard was it'); shot('5-hiit'); alive('effort button after the app was closed')
     print('PASS: a HIIT session can be rated too')
 
     # The HIIT message was scheduled for later and has to survive the app being closed.
@@ -113,24 +117,42 @@ else:
     if count:
         raise SystemExit('FAIL: the same workout was announced twice')
     print('PASS: each workout is announced once')
+    if any('How do you feel' in (n.get('text') or '') for n in nodes()):
+        raise SystemExit('FAIL: the rating was forgotten')
+    print('PASS: what was changed on the page is still there after a restart')
 
-    swipe(); shot('6-a-overview-lower')
-    for tab, expected in [('Sleep', 'Time asleep'), ('Age', 'Cirrus Age'), ('Coach', 'looks up your own numbers')]:
-        tap(find(f'^{tab}$')); find(expected); time.sleep(1); shot(f'6-b-{tab.lower()}')
-        if tab != 'Coach':
-            swipe(); shot(f'6-b-{tab.lower()}-lower')
-    tap(find('Why is my recovery')); print('REFUSED KEY:', find('accept your key').get('text')); shot('6-c-coach-key')
+    tap(scroll_to('plan and alarms')); find('Asleep by'); tap(find('Add an alarm')); time.sleep(1); shot('6-a-alarm-edit')
+    tap(find('Save alarm')); find('Weekdays'); shot('6-a-tonight')
+    alarms = adb('shell', 'dumpsys', 'alarm').count(PKG)
+    print('alarm entries held by Android:', alarms)
+    if not alarms:
+        raise SystemExit('FAIL: the alarm was not handed to Android')
+    back(); time.sleep(1)
+    if any('Asleep by' in (n.get('text') or '') for n in nodes()):
+        raise SystemExit('FAIL: back does not close a panel')
+    tap(find('^Trends$')); find('Heart rate variability'); time.sleep(1); shot('6-b-trends')
+    back(); find('^Sleep$'); alive('trends, alarms and the back button')
+
+    tap(find('^Coach$')); tap(find('Why is my recovery')); print('REFUSED KEY:', find('accept your key').get('text')); shot('6-c-coach-key')
     adb('shell', 'svc', 'wifi', 'disable'); adb('shell', 'svc', 'data', 'disable'); time.sleep(4)
     tap(find('Ask again')); print('OFFLINE:', find('reach OpenRouter').get('text')); shot('6-c-coach-offline')
     adb('shell', 'svc', 'wifi', 'enable'); adb('shell', 'svc', 'data', 'enable')
+    field = [n for n in nodes() if n.get('class') == 'android.widget.EditText'][-1]
+    tap(field); time.sleep(3); adb('shell', 'input', 'text', 'hello'); time.sleep(1); shot('6-c-keyboard')
+    low = max(int(re.findall(r'\d+', n.get('bounds'))[3]) for n in nodes() if n.get('class') == 'android.widget.EditText')
+    shown = 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method')
+    print('keyboard shown:', shown, 'question box ends at', low)
+    if shown and low > 1700:
+        raise SystemExit('FAIL: the keyboard covers the question box')
+    print('PASS: the question box stays above the keyboard')
+    back(); time.sleep(1); back(); time.sleep(1)
 
-    adb('shell', 'am', 'force-stop', PKG); launch(); find('^Overview$'); time.sleep(3)
-    tap(find('^Settings$')); find('AI coach'); time.sleep(1); shot('6-d-settings')
-    tap(find('^Gemini$')); find('Gemini key'); shot('6-d-gemini')
+    tap(find('^Settings$')); find('^Notifications$'); time.sleep(1); shot('6-d-settings')
     tap(scroll_to('Send a test message')); find('Check your notifications'); shot('6-d-messages')
     if 'workout messages work' not in adb('shell', 'dumpsys', 'notification', '--noredact'):
         raise SystemExit('FAIL: test message not delivered')
     print('PASS: test message delivered')
-    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); time.sleep(2)
-    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(6)
-    launch(); find('Overview'); time.sleep(3); shot('6-e-large-text'); alive('every screen')
+    tap(scroll_to('^Mistral$')); find('Mistral'); shot('6-d-ai')
+    back(); time.sleep(2)
+    adb('shell', 'cmd', 'uimode', 'night', 'yes'); adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(6)
+    launch(); find('Cirrus'); time.sleep(3); shot('6-e-large-text'); alive('every screen')

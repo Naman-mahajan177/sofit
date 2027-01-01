@@ -18,6 +18,7 @@ export const SecretKeys = {
   googleTokens: 'google_tokens',
   openRouterKey: 'openrouter_key',
   geminiKey: 'gemini_key',
+  mistralKey: 'mistral_key',
 } as const;
 
 /**

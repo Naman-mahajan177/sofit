@@ -3,14 +3,30 @@ export class AiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The whole reply, which says things the message leaves out, such as whether a limit is daily. */
+    public raw = message,
   ) {
     super(message);
     this.name = 'AiError';
   }
 }
 
+/** Every saved AI has reached a limit. `until` is when the first one is free again. */
+export class AllRestingError extends AiError {
+  constructor(public until: number) {
+    super(429, 'All at their limit');
+    this.name = 'AllRestingError';
+  }
+}
+
 /** Turns anything that can go wrong with an AI request into what happened and what to do. */
-export function explainAiError(e: unknown, service: string): string {
+export function explainAiError(e: unknown, fallback = 'The AI'): string {
+  const service = (e as { service?: string })?.service ?? fallback;
+  if (e instanceof AllRestingError) {
+    const at = new Date(e.until);
+    const soon = e.until - Date.now() < 90_000;
+    return `Every AI you’ve added has reached its limit. ${soon ? 'Try again in a minute' : `The next one is free again at ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}, or add another free key in Settings.`;
+  }
   const message = (e as Error)?.message ?? '';
   if (!(e instanceof AiError)) {
     if ((e as Error)?.name === 'TimeoutError') return `${service} took too long to answer. Try again.`;

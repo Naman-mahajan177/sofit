@@ -42,3 +42,5 @@ example
 /ios
 /android
 .env
+src/ui/page.json
+__pycache__/

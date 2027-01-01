@@ -1,3 +1,4 @@
+import type { Snapshot, Write } from '@/ui/protocol';
 import type { CheckIn, DailyField, DailyRow, HrMinute, ScoreRow, SleepRow, WorkoutNote, WorkoutRow } from '@/db/types';
 
 /**
@@ -22,6 +23,21 @@ const empty = () => ({
 
 let db = empty();
 let saving = false;
+
+// ---- inside the phone app ----
+
+let mirror: ((fn: Write, args: unknown[]) => void) | null = null;
+/** From now on the user's changes are repeated on the phone's own database. */
+export const mirrorTo = (to: typeof mirror) => void (mirror = to);
+
+const by = <T, K extends keyof T>(rows: T[], key: K) => Object.fromEntries(rows.map((r) => [r[key], r])) as Record<string, T>;
+
+/** Takes over the phone's data. Heart rate comes in parts: only minutes from `hrFrom` on are replaced. */
+export function loadSnapshot(s: Snapshot): void {
+  const hr = new Map([...db.hr].filter(([ts]) => ts < s.hrFrom));
+  for (const [ts, bpm, bpm_max] of s.hr) hr.set(ts, { ts, bpm, bpm_max });
+  db = { kv: s.kv, daily: by(s.daily, 'date'), sleep: by(s.sleep, 'id'), workouts: by(s.workouts, 'id'), notes: by(s.notes, 'start'), checkins: by(s.checkins, 'date'), scores: by(s.scores, 'date'), hr, alerts: s.alerts, chat: s.chat };
+}
 
 // ---- saving to the browser ----
 
@@ -87,11 +103,13 @@ export function kvGet<T>(key: string, fallback: T): T {
 
 export function kvSet(key: string, value: unknown) {
   db.kv[key] = JSON.stringify(value);
+  mirror?.('kvSet', [key, value]);
   changed();
 }
 
 export function kvDelete(key: string) {
   delete db.kv[key];
+  mirror?.('kvDelete', [key]);
   changed();
 }
 
@@ -156,6 +174,7 @@ export const getWorkoutsRange = (from: string, to: string): WorkoutRow[] => betw
 export function saveNote(start: string, patch: Partial<Omit<WorkoutNote, 'start'>>) {
   const old: WorkoutNote = db.notes[start] ?? { start, effort: null, strain: null, strength: 0 };
   db.notes[start] = { ...old, ...patch };
+  mirror?.('saveNote', [start, patch]);
   changed();
 }
 
@@ -166,6 +185,7 @@ export const getNotes = (limit = 200): WorkoutNote[] =>
 
 export function saveCheckIn(date: string, feel: number) {
   db.checkins[date] = { date, feel };
+  mirror?.('saveCheckIn', [date, feel]);
   changed();
 }
 
@@ -197,6 +217,7 @@ export function pruneHrMinutes(beforeTs: number) {
 
 export function upsertScore(row: ScoreRow) {
   db.scores[row.date] = row;
+  mirror?.('upsertScore', [row]);
   changed();
 }
 
@@ -218,6 +239,7 @@ export const getRecentAlerts = (limit = 20): AlertRow[] => [...db.alerts].sort((
 
 export function addChatMessage(role: ChatRow['role'], content: string) {
   db.chat.push({ id: (db.chat.at(-1)?.id ?? 0) + 1, ts: Date.now(), role, content });
+  mirror?.('addChatMessage', [role, content]);
   changed();
 }
 
@@ -225,5 +247,6 @@ export const getChatHistory = (limit = 50): ChatRow[] => db.chat.slice(-limit);
 
 export function clearChat() {
   db.chat = [];
+  mirror?.('clearChat', []);
   changed();
 }

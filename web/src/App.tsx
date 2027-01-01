@@ -2,15 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ensureMorningBrief } from '@/ai/brief';
 import { AuthRequiredError, isSignedIn, signOut } from '@/api/auth';
-import { eraseSaved, openSaved, saveCheckIn } from '@/db/repo';
+import { eraseSaved, openSaved, openTemporary, saveCheckIn } from '@/db/repo';
 import { addDays, friendlyDate, relativeTime, today } from '@/lib/date';
 import { MIN_BASELINE } from '@/lib/stats';
 import { loadProfile, useAppStore } from '@/store/settings';
 import { syncAll } from '@/sync/syncEngine';
 
+import { remembered, savedProfile, saveProfile } from '~/shim/auth';
+
+import { call, onPhone, post } from './phone/bridge';
+import { Alerts } from './phone/Alerts';
+import { setStatus, startPhone } from './phone/start';
+import { Tonight } from './phone/Tonight';
+import { PHONE, useBack } from './platform';
+
 import { Ask } from './Ask';
 import { BodySection } from './Body';
 import { dayLine, readDay, readSync, useRead } from './data';
+import { Door } from './Door';
 import { Mark } from './Mark';
 import type { MetricKey } from './metrics';
 import { Ridge } from './Ridge';
@@ -27,11 +36,11 @@ const params = new URLSearchParams(location.search);
 const EVERY = 3 * 60_000;
 
 const PROBLEMS: Record<string, string> = {
-  setup: 'Sign-in isn’t set up on the server yet.',
   cancelled: 'You closed the Google window before finishing. Try again when you’re ready.',
   expired: 'That sign-in took too long or started in another tab. Try again.',
   google: 'Google didn’t finish the sign-in. Try again in a minute.',
   account: 'This Cirrus belongs to someone else. You can look around with sample data.',
+  storage: 'Google said yes, but the account couldn’t be saved. Try again in a minute.',
   permissions: 'Cirrus needs every box ticked on Google’s page to work out your scores. Try again and leave them all on.',
 };
 
@@ -61,6 +70,25 @@ export function App() {
     document.documentElement.dataset.sheet = dark ? 'dark' : 'light';
   }, [night, dark]);
 
+  // The phone's status bar sits on the sky until the page has been scrolled up under it.
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    if (!PHONE) return;
+    const look = () => {
+      const sheet = document.querySelector('.sheet, .paper');
+      setCovered(!!sheet && sheet.getBoundingClientRect().top < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top')) + 4);
+    };
+    addEventListener('scroll', look, { passive: true });
+    return () => removeEventListener('scroll', look);
+  }, []);
+  useEffect(() => {
+    if (PHONE && stage !== 'opening') post({ dark: covered ? dark : night });
+  }, [covered, dark, night, stage]);
+  useEffect(() => {
+    // Two frames on, the first picture really is on screen, and the phone can lift its own start screen.
+    if (PHONE && stage !== 'opening') requestAnimationFrame(() => requestAnimationFrame(() => post({ drawn: true })));
+  }, [stage]);
+
   const showSample = useCallback(() => {
     loadSample();
     useAppStore.getState().hydrate(true);
@@ -72,13 +100,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (PHONE) {
+      startPhone().then((signedIn) => {
+        useAppStore.getState().hydrate(signedIn);
+        setStage(!signedIn ? 'welcome' : loadProfile() ? 'ready' : 'profile');
+      });
+      return;
+    }
     if (params.has('sample')) return showSample();
     isSignedIn()
       .then(async (yes) => {
         if (!yes) return setStage('welcome');
-        await openSaved();
+        if (remembered) await openSaved();
+        else openTemporary();
         useAppStore.getState().hydrate(true);
-        setStage(loadProfile() ? 'ready' : 'profile');
+        const known = loadProfile() ?? (await savedProfile());
+        if (known) useAppStore.getState().setProfile(known);
+        setStage(known ? 'ready' : 'profile');
       })
       .catch(async () => {
         // No connection: what this browser saved is still worth showing.
@@ -90,6 +128,7 @@ export function App() {
 
   const leave = async () => {
     await signOut().catch(() => {});
+    if (PHONE) return setStage('welcome');
     await eraseSaved();
     location.assign('/');
   };
@@ -97,8 +136,9 @@ export function App() {
   return (
     <>
       <Sky hour={hour} />
+      {PHONE && covered && <div className="cap" />}
       {stage === 'opening' && <div className="opening" aria-label="Opening Cirrus" />}
-      {(stage === 'welcome' || stage === 'offline') && <Welcome offline={stage === 'offline'} onSample={showSample} />}
+      {(stage === 'welcome' || stage === 'offline') && <Welcome offline={stage === 'offline'} onSample={showSample} onConnected={() => setStage(loadProfile() ? 'ready' : 'profile')} />}
       {stage === 'profile' && (
         <div className="welcome form">
           <header className="top">
@@ -106,13 +146,15 @@ export function App() {
           </header>
           <main>
             <h1>A few things about you.</h1>
-            <p>They set your heart-rate zones, sleep need and Cirrus Age. Use the same numbers as on your phone and both will show the same scores.</p>
+            <p>They set your heart-rate zones, sleep need and Cirrus Age.{!PHONE && ' Use the same numbers as on your phone and both will show the same scores.'}</p>
             <div className="paper">
               <ProfileForm
                 initial={null}
                 label="Show my data"
                 onSave={(p) => {
                   useAppStore.getState().setProfile(p);
+                  if (PHONE) call('setUp').then(setStatus).catch(() => {});
+                  else saveProfile(p);
                   setStage('ready');
                 }}
               />
@@ -138,44 +180,82 @@ export function App() {
   );
 }
 
-const Brand = () => (
+const Brand = () => PHONE ? (
+  <span className="brand">
+    <Mark />
+    Cirrus
+  </span>
+) : (
   <a className="brand" href={params.has('sample') ? '/?sample' : '/'} aria-label="Cirrus, today">
     <Mark />
     Cirrus
   </a>
 );
 
-function Welcome({ offline, onSample }: { offline: boolean; onSample: () => void }) {
-  const problem = offline ? 'No connection. Check the internet and reload this page.' : PROBLEMS[params.get('problem') ?? ''];
+function Welcome({ offline, onSample, onConnected }: { offline: boolean; onSample: () => void; onConnected: () => void }) {
+  const sample = (
+    <button className={offline ? 'pill large' : 'text-button'} onClick={onSample}>
+      {offline ? 'See it with sample data' : 'Look around first'}
+    </button>
+  );
   return (
     <div className="welcome">
       <header className="top">
         <Brand />
-        <a className="top-link" href="https://www.namanmahajan.co.in/">
-          Made by Naman Mahajan
-        </a>
+        {!PHONE && (
+          <a className="top-link" href="https://www.namanmahajan.co.in/">
+            Made by Naman Mahajan
+          </a>
+        )}
       </header>
       <main>
         <h1>How you slept, how hard you went, and what’s left for today.</h1>
-        <p>Cirrus turns a Fitbit Air into three scores: recovery, sleep and strain. It’s built for one person, and this is the big-screen version.</p>
-        {problem && (
-          <p className="problem" role="alert">
-            {problem}
-          </p>
+        {PHONE ? (
+          <Connect onConnected={onConnected} />
+        ) : offline ? (
+          <>
+            <p className="problem" role="alert">
+              No connection. Check the internet and reload this page.
+            </p>
+            <div className="welcome-actions">{sample}</div>
+          </>
+        ) : (
+          <Door problem={PROBLEMS[params.get('problem') ?? '']}>{sample}</Door>
         )}
-        <div className="welcome-actions">
-          <button className="pill large" onClick={onSample}>
-            See it with sample data
-          </button>
-          {!offline && (
-            <a className="pill large soft" href="/api/login">
-              Sign in
-            </a>
-          )}
-        </div>
       </main>
       <Mark values={[0.82, 0.74, 0.58]} className="welcome-mark" />
     </div>
+  );
+}
+
+/** The phone signs in with Google itself, so there's no password to remember. */
+function Connect({ onConnected }: { onConnected: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="welcome-actions">
+        <button
+          className="pill large"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setProblem(null);
+            const result = await call('signIn').catch((e: Error) => ({ problem: e.message }));
+            setBusy(false);
+            if ('ok' in result) onConnected();
+            else setProblem(result.problem);
+          }}>
+          {busy ? 'Waiting for Google' : 'Continue with Google'}
+        </button>
+      </div>
+      <p className="hint">Cirrus reads your band’s data from Google Health. It can only read, never change anything.</p>
+    </>
   );
 }
 
@@ -209,10 +289,12 @@ function useLive(sample: boolean, onSignedOut: () => void) {
     const due = (wait: number) => !document.hidden && Date.now() - last.current > wait && sync();
     const id = setInterval(() => due(EVERY - 1000), 15_000);
     const back = () => due(60_000);
+    const phone = PHONE ? onPhone((e) => e.event === 'resume' && back()) : undefined;
     document.addEventListener('visibilitychange', back);
     addEventListener('online', back);
     return () => {
       clearInterval(id);
+      phone?.();
       document.removeEventListener('visibilitychange', back);
       removeEventListener('online', back);
     };
@@ -230,6 +312,20 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
   const [metric, setMetric] = useState<MetricKey>('hrv');
   const [asking, setAsking] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  useBack(() => open('day'), view === 'trends');
+  useEffect(() => (PHONE ? onPhone((e) => e.event === 'open' && openDay.current()) : undefined), []);
+  const openDay = useRef(() => {});
+  useEffect(() => {
+    // A tapped workout message: whatever is open makes way for that day.
+    openDay.current = () => {
+      setAsking(false);
+      setSettings(false);
+      setPlanning(false);
+      open('day');
+      setTimeout(() => document.getElementById('strain')?.scrollIntoView(), 50);
+    };
+  });
 
   const isToday = date >= today();
   const d = useRead(() => readDay(date, profile), [date, profile]);
@@ -271,7 +367,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
     <div className={`home ${asking ? 'is-asking' : ''} view-${view}`}>
       <header className="top">
         <Brand />
-        <nav aria-label="Main">
+        <nav aria-label="Main" className={PHONE ? 'dock' : undefined}>
           <button aria-current={view === 'day' ? 'page' : undefined} onClick={() => open('day')}>
             Day
           </button>
@@ -343,7 +439,8 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
           <Ridge line={line} workouts={d.around} asleepMin={d.sleep?.minutes_asleep ?? null} live={isToday} />
           <div className="ground">
           <div className="sheet">
-            <SleepSection d={d} />
+            {PHONE && isToday && <Alerts />}
+            <SleepSection d={d} onPlan={PHONE ? () => setPlanning(true) : undefined} />
             <StrainSection d={d} live={isToday} />
             <BodySection d={d} profile={profile} onOpen={(m) => open('trends', m)} />
             <footer className="foot">
@@ -367,6 +464,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
           }}
         />
       )}
+      {planning && <Tonight profile={profile} onClose={() => setPlanning(false)} />}
       {settings && <Settings sample={sample} look={look} onLook={onLook} onClose={() => setSettings(false)} onSync={() => live.sync(true)} onSignOut={onLeave} />}
     </div>
   );

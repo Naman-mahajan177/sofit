@@ -125,7 +125,10 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
   const zero = metric === 'strain' || metric === 'steps' || metric === 'calories';
   let lo = zero ? 0 : Math.min(...have.map((p) => p.v), avg != null ? avg - m.noise * 1.5 : Infinity);
   let hi = Math.max(...have.map((p) => p.v), avg != null ? avg + m.noise * 1.5 : -Infinity);
-  if (hi - lo < 1e-6) [lo, hi] = [lo - 1, hi + 1];
+  // A range narrower than ordinary movement would make small wobbles look dramatic.
+  const least = m.noise * 2;
+  if (!zero && hi - lo < least) [lo, hi] = [(lo + hi - least) / 2, (lo + hi + least) / 2];
+  if (hi - lo < 1e-6) hi = lo + 1;
   const span = hi - lo;
   if (!zero) lo -= span * 0.08;
   hi += span * 0.06;

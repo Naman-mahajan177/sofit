@@ -7,25 +7,26 @@ const at = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const shared = at('../src');
 
 // The phone app's own files do the maths, syncing and coaching. Only what touches the phone is swapped.
-const SWAPS: Record<string, string> = {
+const swaps = (phone: boolean): Record<string, string> => ({
   [`${shared}/db/repo.ts`]: at('./src/shim/repo.ts'),
-  [`${shared}/lib/secrets.ts`]: at('./src/shim/secrets.ts'),
-  [`${shared}/api/auth.ts`]: at('./src/shim/auth.ts'),
-};
+  [`${shared}/lib/secrets.ts`]: at(phone ? './src/phone/secrets.ts' : './src/shim/secrets.ts'),
+  [`${shared}/api/auth.ts`]: at(phone ? './src/phone/auth.ts' : './src/shim/auth.ts'),
+  ...(phone && { [`${shared}/sync/syncEngine.ts`]: at('./src/phone/sync.ts') }),
+});
 
-const swapPhoneParts: Plugin = {
+const swapPhoneParts = (phone: boolean): Plugin => ({
   name: 'swap-phone-parts',
   enforce: 'pre',
   async resolveId(source, importer, options) {
     if (source === 'expo/fetch') return at('./src/shim/fetch.ts');
     if (!importer || source.startsWith('\0')) return null;
     const found = await this.resolve(source, importer, { ...options, skipSelf: true });
-    return (found && SWAPS[found.id.split('?')[0]]) ?? null;
+    return (found && swaps(phone)[found.id.split('?')[0]]) ?? null;
   },
-};
+});
 
-export default defineConfig({
-  plugins: [swapPhoneParts, react()],
+export default defineConfig(({ mode }) => ({
+  plugins: [swapPhoneParts(mode === 'phone'), react()],
   resolve: {
     alias: [
       { find: /^@\//, replacement: `${shared}/` },
@@ -38,5 +39,6 @@ export default defineConfig({
     'process.env.EXPO_PUBLIC_SELFTEST': JSON.stringify(''),
   },
   server: { fs: { allow: [at('..')] } },
-  build: { target: 'es2022' },
-});
+  // The phone's copy becomes one file (see ../scripts/build-ui.mjs).
+  build: mode === 'phone' ? { target: 'es2022', outDir: 'dist-phone', assetsInlineLimit: 1e7, modulePreload: false } : { target: 'es2022' },
+}));

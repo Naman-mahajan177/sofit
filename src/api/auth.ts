@@ -1,6 +1,5 @@
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
-import { useState } from 'react';
 
 import { getSecret, SecretKeys, setSecret } from '@/lib/secrets';
 
@@ -18,7 +17,6 @@ export const GOOGLE_HEALTH_SCOPES = [
 const discovery: AuthSession.DiscoveryDocument = {
   authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
   tokenEndpoint: 'https://oauth2.googleapis.com/token',
-  revocationEndpoint: 'https://oauth2.googleapis.com/revoke',
 };
 
 type StoredTokens = {
@@ -96,73 +94,36 @@ export async function getAccessToken(forceRefresh = false): Promise<string> {
   return (await refreshing).accessToken;
 }
 
+/**
+ * Forgets the sign-in on this phone. Google's permission is left in place, because the website shares it and
+ * withdrawing it here would sign the website out. It can be removed at myaccount.google.com.
+ */
 export async function signOut() {
-  const tokens = await loadTokens();
   await saveTokens(null);
-  if (tokens?.refreshToken) {
-    fetch(`${discovery.revocationEndpoint}?token=${encodeURIComponent(tokens.refreshToken)}`, {
-      method: 'POST',
-    }).catch(() => {});
-  }
 }
 
-/** Google OAuth (authorization code + PKCE) for the Google Health scopes. */
-export function useGoogleSignIn() {
-  const [request, , promptAsync] = AuthSession.useAuthRequest(
-    {
-      clientId: GOOGLE_CLIENT_ID,
-      redirectUri: redirectUri(),
-      scopes: GOOGLE_HEALTH_SCOPES,
-      usePKCE: true,
-      // offline + consent makes Google return a refresh token every time.
-      extraParams: { access_type: 'offline', prompt: 'consent' },
-    },
+/** Google's sign-in page for the Health scopes, in the browser. Returns what went wrong, or null when it was closed. */
+export async function signInWithGoogle(): Promise<{ ok: true } | { problem: string | null }> {
+  if (!GOOGLE_CLIENT_ID) return { problem: 'This build has no Google client ID. See the README.' };
+  const request = new AuthSession.AuthRequest({
+    clientId: GOOGLE_CLIENT_ID,
+    redirectUri: redirectUri(),
+    scopes: GOOGLE_HEALTH_SCOPES,
+    usePKCE: true,
+    // offline + consent makes Google return a refresh token every time.
+    extraParams: { access_type: 'offline', prompt: 'consent' },
+  });
+  const response = await request.promptAsync(discovery);
+  if (response.type === 'error') return { problem: response.error?.message ?? response.params.error_description ?? 'Google didn’t finish the sign-in. Try again.' };
+  if (response.type !== 'success') return { problem: null };
+  const token = await AuthSession.exchangeCodeAsync(
+    { clientId: GOOGLE_CLIENT_ID, code: response.params.code, redirectUri: redirectUri(), extraParams: { code_verifier: request.codeVerifier ?? '' } },
     discovery,
   );
-  const [status, setStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle');
-  const [error, setError] = useState<string | null>(null);
-
-  const signIn = async () => {
-    if (!request) return;
-    setError(null);
-    const response = await promptAsync();
-    if (response.type === 'error') {
-      setStatus('error');
-      setError(response.error?.message ?? response.params.error_description ?? 'Sign-in failed');
-      return;
-    }
-    if (response.type !== 'success') {
-      setStatus('idle');
-      return;
-    }
-    setStatus('working');
-    try {
-      const token = await AuthSession.exchangeCodeAsync(
-        {
-          clientId: GOOGLE_CLIENT_ID,
-          code: response.params.code,
-          redirectUri: redirectUri(),
-          extraParams: { code_verifier: request.codeVerifier ?? '' },
-        },
-        discovery,
-      );
-      await saveTokens({
-        accessToken: token.accessToken,
-        refreshToken: token.refreshToken ?? null,
-        expiresAt: Date.now() + (token.expiresIn ?? 3600) * 1000,
-      });
-      setStatus('done');
-    } catch (e) {
-      setStatus('error');
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  return {
-    ready: !!request && !!GOOGLE_CLIENT_ID,
-    configured: !!GOOGLE_CLIENT_ID,
-    status,
-    error,
-    signIn,
-  };
+  await saveTokens({
+    accessToken: token.accessToken,
+    refreshToken: token.refreshToken ?? null,
+    expiresAt: Date.now() + (token.expiresIn ?? 3600) * 1000,
+  });
+  return { ok: true };
 }
