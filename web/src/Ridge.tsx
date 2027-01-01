@@ -5,13 +5,14 @@ import { formatClock, formatDuration, minutesOfDay } from '@/lib/date';
 import { workoutName } from '@/workouts/summary';
 
 import type { dayLine, Moment, Workout } from './data';
+import { useScrub } from './scrub';
 
 export function useWidth<T extends Element>(): [React.RefObject<T | null>, number] {
   const ref = useRef<T>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
     if (!ref.current) return;
-    const o = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    const o = new ResizeObserver(([e]) => e.contentRect.width && setWidth(Math.round(e.contentRect.width)));
     o.observe(ref.current);
     return () => o.disconnect();
   }, []);
@@ -53,6 +54,9 @@ function bridge(v: (number | null)[], onwards: boolean): (number | null)[] {
     last = i;
   });
   if (onwards && last >= 0) out.fill(v[last], last + 1);
+  // The window rarely starts on a reading, and a cliff at the edge would look like one.
+  const first = v.findIndex((b) => b != null);
+  if (first > 0 && first <= 24) out.fill(v[first], 0, first);
   return out;
 }
 
@@ -90,6 +94,7 @@ export function Ridge({ line, workouts, sleeps, live }: { line: ReturnType<typeo
     const raw = moments.map((m) => m.bpm);
     const end = raw.findLastIndex((v) => v != null);
     const first = raw.findIndex((v) => v != null);
+    const start = first > 24 ? first : 0;
     // Where nothing was recorded the land carries on under a dashed edge: it is a guess. That goes for the last stretch too,
     // because Google passes the band's heart rate on late.
     const mine = soften(bridge(raw, live));
@@ -98,9 +103,11 @@ export function Ridge({ line, workouts, sleeps, live }: { line: ReturnType<typeo
     const x = (i: number) => (i / (moments.length - 1)) * width;
     const y = (bpm: number | null) => height - land - ((Math.max(FLOOR, bpm ?? FLOOR) - FLOOR) / (top - FLOOR)) * (height - land - 62);
     const points = mine.map((v, i) => [x(i), y(v)] as [number, number]);
-    const close = ` L${width},${height} L0,${height} Z`;
+    // A little past the edge, so a rounded width never leaves a sliver of sky there.
+    const close = (p: [number, number][]) => ` L${width + 2},${p.at(-1)![1].toFixed(1)} L${width + 2},${height} L0,${height} Z`;
+    const behind = earlier.map((v, i) => [x(i), y(v) - 6] as [number, number]);
     const guess: string[] = [];
-    for (let a = Math.max(0, first), i = a; end >= 0 && i < raw.length; i++) {
+    for (let a = start, i = a; end >= 0 && i < raw.length; i++) {
       const last = i === raw.length - 1;
       if (!last && (raw[i + 1] == null) === (raw[i] == null)) continue;
       // Single missing readings are not worth showing.
@@ -110,7 +117,7 @@ export function Ridge({ line, workouts, sleeps, live }: { line: ReturnType<typeo
       if (raw[a] == null && i - a >= 2 && part.length > 1 && mine[to] != null) guess.push(curve(part));
       a = i + 1;
     }
-    return { x, y, points, end, front: curve(points) + close, guess, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
+    return { x, y, points, end, front: curve(points) + close(points), guess, back: earlier.some((v) => v != null) ? curve(behind) + close(behind) : null };
   }, [moments, width, height, live]);
 
   const asleep = runs(moments, (m) => (m.stage ? 'sleep' : null)).filter((r) => r.b - r.a > 2);
@@ -139,7 +146,7 @@ export function Ridge({ line, workouts, sleeps, live }: { line: ReturnType<typeo
     const name = m.workout ? workoutName(workouts.find((w) => w.w.start === m.workout)!.w) : m.stage ? STAGE[m.stage] : null;
     return [m.bpm != null ? `${Math.round(m.bpm)} bpm` : live && moments.indexOf(m) > (shape?.end ?? 0) ? 'Not here yet' : 'No heart rate', name].filter(Boolean).join(', ');
   };
-  const move = (clientX: number, box: DOMRect) => setAt(Math.max(0, Math.min(moments.length - 1, Math.round(((clientX - box.left) / box.width) * (moments.length - 1)))));
+  const scrub = useScrub((clientX, box) => setAt(Math.max(0, Math.min(moments.length - 1, Math.round(((clientX - box.left) / box.width) * (moments.length - 1))))), () => setAt(null));
 
   return (
     <div
@@ -153,9 +160,7 @@ export function Ridge({ line, workouts, sleeps, live }: { line: ReturnType<typeo
       aria-valuemax={moments.length - 1}
       aria-valuenow={at ?? moments.length - 1}
       aria-valuetext={point ? `${clock(point.ts * 1000)}, ${describe(point)}` : 'Not reading'}
-      onPointerMove={(e) => move(e.clientX, e.currentTarget.getBoundingClientRect())}
-      onPointerDown={(e) => move(e.clientX, e.currentTarget.getBoundingClientRect())}
-      onPointerLeave={() => setAt(null)}
+      {...scrub}
       onBlur={() => setAt(null)}
       onKeyDown={(e) => {
         const by = { ArrowLeft: -1, ArrowRight: 1, PageDown: -12, PageUp: 12 }[e.key];

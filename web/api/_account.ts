@@ -1,4 +1,4 @@
-import { del, get, put } from '@vercel/blob';
+import { BlobPreconditionFailedError, del, get, put } from '@vercel/blob';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
 import { seal, unseal } from './_session.js';
@@ -20,25 +20,33 @@ export type Account = {
 
 const FILE = 'account.sealed';
 
-/** Where the account lives. Tests replace these. */
+/** Someone else saved the account between our reading and our writing it. */
+export class Changed extends Error {}
+
+/** Where the account lives. Tests replace these. `tag` names the exact copy that was read. */
 export const disk = {
-  async read(): Promise<string | null> {
+  async read(): Promise<{ text: string; tag: string } | null> {
     const found = await get(FILE, { access: 'private', useCache: false });
-    return found?.statusCode === 200 ? await new Response(found.stream).text() : null;
+    return found?.statusCode === 200 ? { text: await new Response(found.stream).text(), tag: found.blob.etag } : null;
   },
-  async write(text: string): Promise<void> {
-    await put(FILE, text, { access: 'private', allowOverwrite: true, contentType: 'text/plain', cacheControlMaxAge: 60 });
+  async write(text: string, over?: string): Promise<void> {
+    await put(FILE, text, { access: 'private', allowOverwrite: true, contentType: 'text/plain', cacheControlMaxAge: 60, ...(over ? { ifMatch: over } : {}) }).catch((e: unknown) => {
+      throw e instanceof BlobPreconditionFailedError ? new Changed() : e;
+    });
   },
   async remove(): Promise<void> {
     await del(FILE);
   },
 };
 
-export async function readAccount(): Promise<Account | null> {
-  const text = await disk.read();
-  return text ? unseal<Account>(text, 'account') : null;
+export async function readTagged(): Promise<{ account: Account; tag: string } | null> {
+  const found = await disk.read();
+  const account = found && unseal<Account>(found.text, 'account');
+  return account ? { account, tag: found.tag } : null;
 }
-export const writeAccount = (a: Account) => disk.write(seal(a, 'account'));
+export const readAccount = async () => (await readTagged())?.account ?? null;
+/** With `over`, only replaces the copy that was read, and throws Changed when there is a newer one. */
+export const writeAccount = (a: Account, over?: string) => disk.write(seal(a, 'account'), over);
 
 // ---- passwords ----
 

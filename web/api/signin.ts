@@ -1,4 +1,4 @@
-import { type Account, readAccount, samePassword, waitAfter, writeAccount } from './_account.js';
+import { type Account, Changed, readTagged, samePassword, waitAfter, writeAccount } from './_account.js';
 import { access } from './_renew.js';
 import { config, fromOurPage, ready, sessionCookie } from './_session.js';
 
@@ -22,8 +22,11 @@ export async function POST(req: Request): Promise<Response> {
   if (lockedUntil > Date.now()) return wait(lockedUntil);
 
   let account: Account | null;
+  let tag: string | undefined;
   try {
-    account = await readAccount();
+    const found = await readTagged();
+    account = found?.account ?? null;
+    tag = found?.tag;
   } catch {
     return no(503, 'Can’t reach your account right now. Try again in a minute.');
   }
@@ -32,13 +35,20 @@ export async function POST(req: Request): Promise<Response> {
   lockedUntil = account.lockedUntil;
   if (lockedUntil > Date.now()) return wait(lockedUntil);
 
-  if (!(await samePassword(password, account.password))) {
-    const fails = account.fails + 1;
-    lockedUntil = waitAfter(fails) ? Date.now() + waitAfter(fails) : 0;
-    await writeAccount({ ...account, fails, lockedUntil }).catch(() => {});
-    return lockedUntil ? wait(lockedUntil) : no(401, WRONG);
+  // The try is counted before the password is looked at. Otherwise a hundred guesses sent at the same moment would all
+  // be checked before the first wrong one had been written down.
+  const fails = account.fails + 1;
+  const until = waitAfter(fails) ? Date.now() + waitAfter(fails) : 0;
+  try {
+    await writeAccount({ ...account, fails, lockedUntil: until }, tag);
+  } catch (e) {
+    return e instanceof Changed ? no(429, 'Another sign-in is being checked. Try again.') : no(503, 'Can’t reach your account right now. Try again in a minute.');
   }
-  if (account.fails) await writeAccount({ ...account, fails: 0, lockedUntil: 0 }).catch(() => {});
+  if (!(await samePassword(password, account.password))) {
+    lockedUntil = until;
+    return until ? wait(until) : no(401, WRONG);
+  }
+  await writeAccount({ ...account, fails: 0, lockedUntil: 0 }).catch(() => {});
 
   const got = await access(account.refresh);
   if (got === 'unavailable') return no(503, 'Google isn’t answering. Try again in a minute.');

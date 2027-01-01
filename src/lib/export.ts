@@ -5,7 +5,8 @@ import { durationMin, workoutName } from '@/workouts/summary';
 
 function cell(v: string | number | null | undefined): string {
   if (v == null) return '';
-  const s = String(v);
+  // A name that starts like a formula would run as one when the file is opened in a spreadsheet.
+  const s = typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

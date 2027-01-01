@@ -2,7 +2,7 @@
   "expo": {
     "name": "Cirrus",
     "slug": "sofit",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "sofit",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.sofit.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "backgroundColor": "#07090C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -28,9 +28,17 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.VIBRATE"
       ],
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "plugins": [
+      "./plugins/release-signing.js",
+      "./plugins/open-google-health.js",
       "expo-router",
       "expo-secure-store",
       "expo-sqlite",
@@ -39,7 +47,8 @@
         "expo-notifications",
         {
           "icon": "./assets/images/notification-icon.png",
-          "color": "#88C6A0"
+          "color": "#88C6A0",
+          "sounds": ["./assets/sounds/cirrus_alarm.ogg"]
         }
       ],
       [

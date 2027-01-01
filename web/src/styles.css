@@ -85,6 +85,7 @@
 }
 
 * { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
 html { scroll-behavior: smooth; overflow-x: clip; }
 body { min-height: 100vh; color: var(--on-sky); font-size: 16px; line-height: 1.5; overflow-x: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -103,7 +104,12 @@ dd { margin: 0; }
 svg { display: block; overflow: visible; }
 text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 
-.sky { position: fixed; inset: 0; width: 100%; height: 100vh; height: 100lvh; z-index: -1; }
+.sky { position: fixed; inset: 0; width: 100%; height: 100vh; height: 100lvh; z-index: -1; overflow: hidden; }
+.sky i { position: absolute; inset: 0; }
+.sky .stars { background-size: cover; }
+/* Only slides a finished picture, which the graphics chip does by itself. */
+.sky .clouds { inset: 0 -22% 0 0; mask-size: cover; -webkit-mask-size: cover; mask-position: center; -webkit-mask-position: center; will-change: transform; animation: drift 150s linear infinite alternate; }
+@keyframes drift { to { transform: translate3d(-17%, 0, 0); } }
 
 /* ---- shared controls ---- */
 .pill { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border-radius: 999px; background: var(--pill); color: var(--pill-ink); font-weight: 560; text-decoration: none; white-space: nowrap; transition: transform 0.14s var(--ease), opacity 0.14s; }
@@ -311,7 +317,7 @@ figcaption b { color: var(--ink); font-weight: 560; }
 .trend-list button[aria-current] { background: var(--well); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
 @media (hover: hover) { .trend-list button:hover { color: var(--ink); } }
 .trend header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; flex-wrap: wrap; }
-.trend header > div:first-child { flex: 1 1 320px; }
+.trend { min-width: 0; display: flex; flex-direction: column; } .trend .lead { max-width: 64ch; }
 .chart { --tone: var(--recovery); margin-top: 32px; position: relative; cursor: crosshair; touch-action: pan-y; }
 .chart.sleep { --tone: var(--sleep); } .chart.strain { --tone: var(--strain); }
 .chart-read { display: flex; align-items: baseline; gap: 14px; }
@@ -325,6 +331,7 @@ figcaption b { color: var(--ink); font-weight: 560; }
 .chart-dot { fill: var(--sheet); stroke: var(--tone); stroke-width: 2; }
 .chart-band { fill: var(--tone); opacity: 0.09; }
 .chart-now line { stroke: var(--ink); opacity: 0.4; } .chart-now circle { fill: var(--tone); stroke: var(--sheet); stroke-width: 3; }
+.counted { color: var(--soft); margin-right: auto; }
 .trend footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px 40px; margin-top: 24px; }
 .facts.row { display: flex; flex-wrap: wrap; gap: 12px 44px; margin: 0; }
 .facts.row div { display: grid; gap: 0; border: 0; padding: 0; } .facts.row dd { text-align: left; font-size: 20px; letter-spacing: -0.02em; }
@@ -419,7 +426,13 @@ input, select, textarea { border: 0; border-radius: 14px; background: var(--well
   .welcome main { justify-content: flex-start; padding-top: 4vh; padding-bottom: 34vw; }
   .welcome h1 { font-size: clamp(36px, 10.4vw, 64px); }
   .welcome-mark { position: absolute; width: 84vw; min-width: 0; right: -34vw; bottom: -50vw; }
-  .trend-list { position: relative; }
+  .trend-list { position: relative; mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 40px), transparent); }
+  .trend h1 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .trends { gap: 18px; } .trend .switch { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; } .trend .switch button { padding: 0; }
+  .chart { order: 1; margin-top: 24px; } .table-wrap { order: 1; margin-top: 20px; } .trend .quiet.big { order: 1; padding: 44px 0 8px; } .trend footer { order: 2; } .trend .lead { order: 3; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 16px; }
+  .chart-read { justify-content: space-between; } .chart-read b { font-size: 46px; white-space: nowrap; } .chart-read span { white-space: nowrap; }
+  .trend .facts.row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 12px; width: 100%; }
+  .vital { min-height: 66px; padding: 10px 0; } .vital-value:last-child { grid-row: span 2; }
   .vital { grid-template-columns: minmax(0, 1fr) minmax(56px, 0.8fr) minmax(0, 1fr); gap: 0 12px; }
 }
 
@@ -439,18 +452,38 @@ details { padding-bottom: 12px; } summary { min-height: 44px; display: flex; ali
 .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; } .week button { min-height: 46px; border-radius: 14px; font-weight: 560; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); } .week button[aria-pressed='true'] { background: var(--pill); color: var(--pill-ink); box-shadow: none; }
 
 /* ---- inside the Android app ---- */
-:root[data-phone] { --top: 0px; --bottom: 0px; -webkit-tap-highlight-color: transparent; }
-[data-phone] .cap { position: fixed; z-index: 7; inset: 0 0 auto; height: var(--top); background: var(--sheet); margin: 0 8px; }
+:root[data-phone] { --top: 0px; --bottom: 0px; --bar: calc(78px + var(--bottom)); -webkit-tap-highlight-color: transparent; scroll-behavior: auto; scrollbar-width: none; }
+:root[data-phone][data-typing] { --bar: 0px; }
+[data-phone] ::-webkit-scrollbar { display: none; }
+[data-phone] .cap { position: fixed; z-index: 7; inset: 0 0 auto; height: var(--top); background: var(--sheet); pointer-events: none; }
+[data-phone] .cap::after { content: ''; position: absolute; inset: 100% 0 auto; height: 18px; background: linear-gradient(var(--sheet), transparent); }
 [data-phone] .band { scroll-margin-top: calc(var(--top) + 18px); }
 [data-phone] .fortnight { height: 64px; margin-top: 18px; }
 [data-phone] body { user-select: none; } [data-phone] .prose, [data-phone] .q { user-select: text; }
-[data-phone] .top { padding-top: calc(var(--top) + 8px); min-height: 0; flex-wrap: nowrap; } [data-phone] .days { margin-right: -10px; } [data-phone] .days-now { min-width: 92px; }
-[data-phone] .dock { position: fixed; z-index: 8; order: 0; left: 50%; bottom: calc(var(--bottom) + 12px); width: auto; margin: 0; transform: translateX(-50%); gap: 2px; padding: 5px; border-radius: 999px; background: rgb(8 22 46 / 0.86); color: #fff; box-shadow: 0 10px 34px rgb(4 11 26 / 0.4), inset 0 0 0 1px rgb(255 255 255 / 0.1); backdrop-filter: blur(18px); }
-[data-phone] .dock button { min-height: 48px; padding: 0 17px; font-weight: 540; } [data-phone] .dock button[aria-current] { background: #fff; color: #08162e; }
-[data-phone] .ground { padding-bottom: 0; } [data-phone] .sheet { border-radius: 28px 28px 0 0; padding-bottom: calc(var(--bottom) + 104px); margin-bottom: 0; }
-[data-phone] .ask { inset: calc(var(--top) + 6px) 6px calc(var(--bottom) + 6px); } [data-phone] .settings { max-height: calc(100vh - var(--top) - var(--bottom) - 20px); margin-top: calc(var(--top) + 10px); }
+[data-phone] .top { position: static; padding-top: calc(var(--top) + 8px); min-height: 0; flex-wrap: nowrap; } [data-phone] .days { margin-right: -10px; } [data-phone] .days-now { min-width: 92px; }
+/* The menu floats. The page fades out underneath it, so no words ever show behind or beside it, and everything ends above it. */
+[data-phone] body { padding-bottom: 0; }
+[data-phone] .dock { position: fixed; z-index: 12; left: 50%; bottom: calc(var(--bottom) + 10px); width: auto; margin: 0; transform: translateX(-50%); gap: 2px; padding: 5px; border-radius: 999px; background: #0b1b38; color: #fff; box-shadow: 0 10px 30px rgb(4 11 26 / 0.34), inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+[data-phone] .top .dock button { min-height: 48px; padding: 0 17px; font-weight: 540; background: none; transition: background 0.18s, color 0.18s, transform 0.14s var(--ease); }
+[data-phone] .top .dock button:active { transform: scale(0.96); }
+[data-phone] .top .dock button[aria-current] { background: #fff; color: #08162e; }
+[data-phone] .home::after { content: ''; position: fixed; z-index: 11; inset: auto 0 0; height: calc(var(--bar) + 44px); background: linear-gradient(transparent, var(--fade, var(--sheet)) 42%); pointer-events: none; opacity: 0; transition: opacity 0.16s; }
+[data-under] .home::after { opacity: 1; } [data-under='land'] { --fade: var(--land); }
+[data-typing] .dock, [data-typing] .home::after { display: none; }
+@media (max-width: 380px) { [data-phone] .top .dock button { padding: 0 13px; } }
+[data-phone] .ground { padding: 0; } [data-phone] .sheet { margin: 0; border-radius: 26px 26px 0 0; padding: 34px 20px calc(var(--bar) + 26px); gap: 60px; }
+[data-phone] .sheet.alone { min-height: calc(100vh - var(--top) - 43px); padding-top: 20px; }
+[data-phone] .band, [data-phone] .age.ready { gap: 34px; } [data-phone] .band-wide { gap: 20px; }
+[data-phone] .ridge-now .ridge-pulse { animation-iteration-count: 3; }
+/* The sky rests while a page covers it. */
+[data-covered] .sky .clouds { animation-play-state: paused; }
+[data-phone] .page { position: fixed; z-index: 9; inset: 0; width: auto; max-width: none; max-height: none; margin: 0; border-radius: 0; box-shadow: none; background: var(--sheet); overflow-y: auto; overscroll-behavior: contain; animation: appear 0.16s ease-out; }
+[data-phone] .page.ask { overflow: hidden; padding-top: var(--top); padding-bottom: var(--bar); } [data-phone] .page.ask > header { padding-left: 20px; } [data-phone] .ask-scroll { padding-left: 20px; padding-right: 20px; }
+[data-phone] .page .settings-inner { padding: calc(var(--top) + 16px) 20px calc(var(--bar) + 30px); }
+[data-phone] .page.over { z-index: 11; animation: lift 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+@keyframes appear { from { opacity: 0; } }
+@keyframes lift { from { transform: translateY(6%); opacity: 0; } }
 [data-phone] .welcome main { padding-bottom: calc(var(--bottom) + 40vw); } [data-phone] .welcome-actions { margin-top: 28px; } [data-phone] .welcome .hint { margin-top: 18px; max-width: 34ch; }
-@media (max-width: 380px) { [data-phone] .dock button { padding: 0 13px; } }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

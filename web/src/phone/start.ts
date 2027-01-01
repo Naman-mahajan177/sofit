@@ -10,7 +10,8 @@ import { call, listen, mirror, missing, onPhone } from './bridge';
 export const usePhone = create<{ status: Status | null }>(() => ({ status: null }));
 export const setStatus = (status: Status) => usePhone.setState({ status });
 
-const inset = ({ top, bottom }: Insets) => {
+const inset = ({ top, bottom, typing }: Insets) => {
+  document.documentElement.toggleAttribute('data-typing', !!typing);
   document.documentElement.style.setProperty('--top', `${top}px`);
   document.documentElement.style.setProperty('--bottom', `${bottom}px`);
 };

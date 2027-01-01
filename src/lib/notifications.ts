@@ -1,9 +1,10 @@
 import * as Notifications from 'expo-notifications';
-import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
+import { AndroidAudioContentType, AndroidAudioUsage, AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 import { Platform } from 'react-native';
 
 export const Channels = {
-  alarm: 'alarm',
+  // Android never lets a channel change its sound, so the louder one has a new name.
+  alarm: 'wake',
   health: 'health',
   reminders: 'reminders',
   workouts: 'workouts',
@@ -36,12 +37,15 @@ async function configure() {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(Channels.alarm, {
       name: 'Alarms',
-      // No `sound` here: channel sounds must be bundled files; omitting it uses the system default.
       importance: AndroidImportance.MAX,
-      vibrationPattern: [0, 800, 400, 800, 400, 800],
+      // A minute long, because Android plays a notification's sound once. It follows the alarm volume, so a phone on silent still rings.
+      sound: 'cirrus_alarm.ogg',
+      audioAttributes: { usage: AndroidAudioUsage.ALARM, contentType: AndroidAudioContentType.SONIFICATION },
+      vibrationPattern: [0, ...Array.from({ length: 48 }, () => [800, 450]).flat()],
       bypassDnd: true,
       lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
     });
+    await Notifications.deleteNotificationChannelAsync('alarm').catch(() => {});
     await Notifications.setNotificationChannelAsync(Channels.health, {
       name: 'Health alerts',
       importance: AndroidImportance.HIGH,

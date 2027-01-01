@@ -23,7 +23,7 @@ export function ProfileForm({ initial, onSave, label }: { initial: Profile | nul
   const [sex, setSex] = useState<Sex>(initial?.sex ?? 'male');
   const [height, setHeight] = useState(String(initial?.heightCm ?? ''));
   const [weight, setWeight] = useState(String(initial?.weightKg ?? ''));
-  const [sleep, setSleep] = useState(String(initial ? initial.sleepBaselineMin / 60 : 7.5));
+  const [sleep, setSleep] = useState(String(initial ? initial.sleepBaselineMin / 60 : 7));
   const [max, setMax] = useState(String(initial?.maxHr ?? ''));
   const guess = birth ? maxHeartRate(ageFrom(birth)) : null;
   return (
@@ -78,7 +78,7 @@ export function Settings({ sample, look, onLook, onClose, onSync, onSignOut }: {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   return (
-    <Panel title="Settings" onClose={onClose}>
+    <Panel title="Settings" onClose={onClose} tab>
         <section>
           <h3>Look</h3>
           <p className="quiet">The sky always follows your clock. The pages can follow it too, or stay put.</p>

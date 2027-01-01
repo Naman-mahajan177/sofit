@@ -47,7 +47,7 @@ export function Shell() {
   const [keyboard, setKeyboard] = useState(0);
   // A new key starts the page again, after Android has thrown it away to free memory.
   const [run, setRun] = useState(0);
-  const insets = useMemo(() => ({ top: safe.top, bottom: keyboard ? 0 : safe.bottom }), [safe.top, safe.bottom, keyboard]);
+  const insets = useMemo(() => ({ top: safe.top, bottom: keyboard ? 0 : safe.bottom, typing: keyboard > 0 }), [safe.top, safe.bottom, keyboard]);
 
   const send = useCallback((message: ToPage) => web.current?.injectJavaScript(`window.cirrus?.take(${JSON.stringify(message)});true;`), []);
   const changed = useCallback((snapshot: Snapshot) => send({ event: 'data', snapshot, seen: seen.current }), [send]);
@@ -165,6 +165,8 @@ export function Shell() {
         domStorageEnabled
         allowFileAccess={false}
         overScrollMode="never"
+        showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
         style={{ flex: 1, backgroundColor: '#08162e' }}
       />
     </View>

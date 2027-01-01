@@ -244,6 +244,12 @@ export type PairedDevice = {
   features?: string[];
 };
 
+/** The band among the paired devices. Google lists the phone as well, as "MobileTrack", and it syncs more often. */
+export function pickBand(devices: PairedDevice[]): PairedDevice | null {
+  const phone = (d: PairedDevice) => /mobile\s*track|phone/i.test(`${d.deviceVersion ?? ''} ${d.deviceType ?? ''}`);
+  return devices.filter((d) => !phone(d)).sort((a, b) => (b.lastSyncTime ?? '').localeCompare(a.lastSyncTime ?? ''))[0] ?? null;
+}
+
 export async function getPairedDevices(): Promise<PairedDevice[]> {
   const res = await request<{ pairedDevices?: PairedDevice[] }>('/users/me/pairedDevices', { query: { pageSize: 20 } });
   return res.pairedDevices ?? [];

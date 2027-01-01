@@ -5,6 +5,7 @@ import {
   getPairedDevices,
   listDataPoints,
   type PairedDevice,
+  pickBand,
   type RollupPoint,
   rollUp,
   GOOGLE,
@@ -360,10 +361,8 @@ async function syncHeartRate(errors: string[]) {
 
 async function syncDevice(errors: string[]) {
   try {
-    const devices = await getPairedDevices();
-    // Prefer the most recently synced tracker if several are paired.
-    const device = devices.sort((a, b) => (b.lastSyncTime ?? '').localeCompare(a.lastSyncTime ?? ''))[0];
-    if (device) kvSet('device', device);
+    const device = pickBand(await getPairedDevices());
+    kvSet('device', device);
   } catch (e) {
     if (e instanceof AuthRequiredError) throw e;
     errors.push(`devices: ${(e as Error).message}`);

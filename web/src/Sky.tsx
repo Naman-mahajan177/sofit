@@ -1,8 +1,14 @@
 import { useEffect, useRef } from 'react';
 
 import { css, skyAt, startSky } from './atmosphere';
+import { PHONE } from './platform';
+import { StillSky } from './StillSky';
 
-export function Sky({ hour }: { hour: number }) {
+const TOUCH = PHONE || matchMedia('(pointer: coarse)').matches;
+
+export const Sky = ({ hour }: { hour: number }) => (TOUCH ? <StillSky hour={hour} /> : <LiveSky hour={hour} />);
+
+function LiveSky({ hour }: { hour: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const now = useRef(hour);
   useEffect(() => {

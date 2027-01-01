@@ -182,7 +182,7 @@ else:
     print('PASS: the question box stays above the keyboard')
     # The first press may only put the keyboard away.
     for _ in range(3):
-        if not matching('Close the coach'):
+        if matching('^Previous day$'):
             break
         back(); time.sleep(1.5)
 

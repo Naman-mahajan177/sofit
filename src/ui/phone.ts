@@ -18,7 +18,7 @@ import { MONITOR_TASK, registerMonitorTask, runMonitorChecks, unregisterMonitorT
 import { syncAll } from '@/sync/syncEngine';
 import { checkWorkouts, sendTestMessage } from '@/workouts/postWorkout';
 
-import type { Calls, Snapshot, Status, Write } from './protocol';
+import type { Calls, Insets, Snapshot, Status, Write } from './protocol';
 
 /** The page may read and save AI keys. Google's sign-in stays out of its reach. */
 const PAGE_SECRETS: string[] = [SecretKeys.openRouterKey, SecretKeys.geminiKey, SecretKeys.mistralKey];
@@ -145,7 +145,7 @@ export const handlers = (changed: (snapshot: Snapshot) => void): Handlers => ({
   },
 });
 
-export const startUp = async (open: string | null, insets: { top: number; bottom: number }): Promise<ReturnType<Calls['start']>> => ({
+export const startUp = async (open: string | null, insets: Insets): Promise<ReturnType<Calls['start']>> => ({
   snapshot: takeSnapshot(),
   signedIn: SELF_TEST || (await isSignedIn()),
   status: await readStatus(),

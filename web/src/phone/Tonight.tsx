@@ -68,7 +68,8 @@ export function Tonight({ profile, onClose }: { profile: Profile; onClose: () =>
         )}
       </section>
       <section>
-        <h3>Alarms</h3>
+        <h3>Alarms on your phone</h3>
+        <p className="quiet">They ring for a minute at your alarm volume, even on silent. They can’t buzz the band.</p>
         {refused && (
           <p className="problem">
             Android is blocking notifications, so nothing can ring. <button onClick={() => call('openSettings', { which: 'notifications' }).then(setStatus)}>Allow them</button>
@@ -116,8 +117,8 @@ export function Tonight({ profile, onClose }: { profile: Profile; onClose: () =>
         )}
       </section>
       <section>
-        <h3>Wake with the band</h3>
-        <p className="quiet">Your band can buzz you awake in light sleep. Google only lets its own app set that.</p>
+        <h3>Alarm on your wrist</h3>
+        <p className="quiet">Only Google’s app can set this one. Open it, tap Connections, your band, then Alarms. With Smart Wake on, it buzzes in light sleep up to 30 minutes early.</p>
         <button className="pill soft" onClick={() => call('openSettings', { which: 'health' })}>
           Open Google Health
         </button>

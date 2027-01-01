@@ -33,7 +33,7 @@ export type Status = {
   version: string;
 };
 
-export type Insets = { top: number; bottom: number };
+export type Insets = { top: number; bottom: number; typing?: boolean };
 
 /** What the page can ask for, with what it gets back. */
 export type Calls = {

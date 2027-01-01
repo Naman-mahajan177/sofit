@@ -23,8 +23,12 @@ let google;
 let saved = null;
 let writes = 0;
 Object.assign(store.disk, {
-  read: async () => saved,
-  write: async (t) => ((saved = t), writes++),
+  read: async () => saved && { text: saved, tag: saved },
+  write: async (t, over) => {
+    if (over && over !== saved) throw new store.Changed();
+    saved = t;
+    writes++;
+  },
   remove: async () => (saved = null),
 });
 beforeEach(() => {
@@ -218,6 +222,23 @@ test('details travel with the account, only for whoever is signed in', async () 
   await create('nine rivers under delhi');
   assert.equal((await GET(ours('/api/profile', cookie))).status, 401);
   assert.equal((await post(POST, '/api/profile', { x: 'y'.repeat(2000) }, jar((await create()).done))).status, 413);
+});
+
+test('a hundred guesses at once get no more tries than five in a row', async () => {
+  await create();
+  const tries = await Promise.all(Array.from({ length: 100 }, () => post(signin, '/api/signin', { email: 'me@example.com', password: 'not the password' })));
+  assert.equal(tries.filter((r) => r.status === 401).length, 1);
+  assert.equal((await store.readAccount()).fails, 1);
+  google = renews;
+  assert.equal((await post(signin, '/api/signin', { email: 'me@example.com', password: PASSWORD })).status, 200);
+  assert.equal((await store.readAccount()).fails, 0);
+});
+
+test('a copied cookie stops working after a year, and odd addresses are turned away', async () => {
+  const old = session.sessionCookie({ version: 'v1', access: 'A', expires: Date.now() + 1e6, remember: true, since: Date.now() - 366 * 86_400_000 }).split(';')[0];
+  assert.deepEqual(await (await me(ours('/api/me', old))).json(), { signedIn: false });
+  assert.equal((await read(ours('/api/health/%E0%A4%A', signedIn()))).status, 404);
+  assert.equal((await write(ours('/api/health/users/me/dataTypes/steps/dataPoints:rollUp', signedIn(), { method: 'POST', body: 'x'.repeat(6000) }))).status, 413);
 });
 
 // Last, because the lock outlives a request.

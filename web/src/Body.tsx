@@ -1,20 +1,22 @@
 import type { Profile } from '@/store/settings';
 import { AGE_MIN_NIGHTS, type AgeFactor } from '@/scores/age';
 import { addDays, friendlyDate, today } from '@/lib/date';
+import { MIN_BASELINE } from '@/lib/stats';
 
 import { type Day, readAge, useRead } from './data';
-import { type MetricKey, METRICS, noiseOf, series, show, usual } from './metrics';
+import { type MetricKey, METRICS, noiseOf, series, show, TOTALS, usual } from './metrics';
 import { curve, useWidth } from './Ridge';
 
 const VITALS: MetricKey[] = ['hrv', 'rhr', 'sleephr', 'resp', 'spo2', 'temp', 'vo2max', 'steps', 'calories'];
 
 export function BodySection({ d, profile, onOpen }: { d: Day; profile: Profile; onOpen: (m: MetricKey) => void }) {
   const rows = useRead(() => VITALS.map((key) => ({ key, points: series(key, d.date, 30) })), [d.date]);
+  const known = rows.some((r) => !TOTALS.includes(r.key) && usual(r.points));
   return (
     <section id="body" className="band band-wide">
       <div className="band-head">
         <h2>Body</h2>
-        <p className="lead">Each line is your last 30 days, and the shaded strip is normal for you. Open one to see it in full.</p>
+        <p className="lead">{known ? 'Each line is your last 30 days, and the shaded strip is normal for you.' : `Your last 30 days. What’s normal for you appears after ${MIN_BASELINE} earlier days.`}</p>
       </div>
       <div className="vitals">
         {rows.map((r) => (
@@ -38,14 +40,14 @@ function VitalRow({ metric, points, live, onOpen }: { metric: MetricKey; points:
   const note =
     value == null
       ? metric === 'temp'
-        ? 'Needs 3 earlier nights'
+        ? 'From night 4'
         : 'No reading'
       : unfinished
         ? base
-          ? `so far, usually ${show(metric, base.avg)}`
+          ? `usually ${show(metric, base.avg)}`
           : 'so far today'
         : delta == null
-          ? 'Too few days to compare'
+          ? null
           : calm
             ? 'Normal for you'
             : `${show(metric, Math.abs(delta), false)} ${delta > 0 ? 'above' : 'below'} usual`;
@@ -57,7 +59,7 @@ function VitalRow({ metric, points, live, onOpen }: { metric: MetricKey; points:
         {show(metric, value)}
         {value != null && m.unit && <small> {m.unit}</small>}
       </span>
-      <span className={`vital-note ${good == null ? '' : good ? 'good' : 'bad'}`}>{note}</span>
+      {note && <span className={`vital-note ${good == null ? '' : good ? 'good' : 'bad'}`}>{note}</span>}
     </button>
   );
 }

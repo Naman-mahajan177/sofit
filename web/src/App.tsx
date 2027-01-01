@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ensureMorningBrief } from '@/ai/brief';
 import { AuthRequiredError, isSignedIn, signOut } from '@/api/auth';
@@ -9,6 +9,7 @@ import { loadProfile, useAppStore } from '@/store/settings';
 import { syncAll } from '@/sync/syncEngine';
 
 import { remembered, savedProfile, saveProfile } from '~/shim/auth';
+import { forgetSecrets } from '~/shim/secrets';
 
 import { call, onPhone, post } from './phone/bridge';
 import { Alerts } from './phone/Alerts';
@@ -75,13 +76,26 @@ export function App() {
   useEffect(() => {
     if (!PHONE) return;
     const look = () => {
-      const sheet = document.querySelector('.sheet, .paper');
+      const sheet = [...document.querySelectorAll('.page, .sheet, .paper')].findLast((e) => e.getClientRects().length);
+      // Words dissolve before they reach the menu: into the page, or into the ground while the page is still below.
+      const top = sheet?.getBoundingClientRect().top ?? Infinity;
+      const root = document.documentElement;
+      if (top < innerHeight - 90) root.dataset.under = 'page';
+      else if (top < innerHeight + 40) root.dataset.under = 'land';
+      else delete root.dataset.under;
       setCovered(!!sheet && sheet.getBoundingClientRect().top < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top')) + 4);
     };
     addEventListener('scroll', look, { passive: true });
-    return () => removeEventListener('scroll', look);
+    // The page also moves without a scroll, when data arrives or the words on top get longer.
+    const grown = new ResizeObserver(look);
+    grown.observe(document.body);
+    return () => {
+      removeEventListener('scroll', look);
+      grown.disconnect();
+    };
   }, []);
   useEffect(() => {
+    if (PHONE) document.documentElement.toggleAttribute('data-covered', covered);
     if (PHONE && stage !== 'opening') post({ dark: covered ? dark : night });
   }, [covered, dark, night, stage]);
   useEffect(() => {
@@ -130,6 +144,7 @@ export function App() {
     await signOut().catch(() => {});
     if (PHONE) return setStage('welcome');
     await eraseSaved();
+    await forgetSecrets();
     location.assign('/');
   };
 
@@ -319,8 +334,6 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
   useEffect(() => {
     // A tapped workout message: whatever is open makes way for that day.
     openDay.current = () => {
-      setAsking(false);
-      setSettings(false);
       setPlanning(false);
       open('day');
       setTimeout(() => document.getElementById('strain')?.scrollIntoView(), 50);
@@ -339,12 +352,40 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
     shown.current = today();
   }, [now, date, setDate]);
 
+  // On the phone the coach and settings are pages of their own. Each page stays where it was left.
+  const tab = PHONE && settings ? 'settings' : PHONE && asking ? 'coach' : view;
+  const places = useRef<Partial<Record<typeof tab, number>>>({});
+  const leaving = () => (places.current[tab] = scrollY);
+  useLayoutEffect(() => {
+    scrollTo({ top: places.current[tab] ?? 0, behavior: 'instant' });
+    // The status bar's colour depends on what is under it now.
+    dispatchEvent(new Event('scroll'));
+  }, [tab]);
   const open = (to: 'day' | 'trends', m?: MetricKey) => {
-    if (m) setMetric(m);
+    leaving();
+    if (m) {
+      setMetric(m);
+      places.current.trends = 0;
+    }
+    if (tab === to) scrollTo({ top: 0, behavior: 'smooth' });
+    setAsking(false);
+    setSettings(false);
     setView(to);
     history.replaceState(null, '', `${location.pathname}${location.search}${to === 'trends' ? '#trends' : ''}`);
-    scrollTo(0, 0);
   };
+  const coach = () => {
+    leaving();
+    setSettings(false);
+    setAsking(true);
+  };
+  const adjust = () => {
+    leaving();
+    setAsking(false);
+    setSettings(true);
+  };
+  // Built on the first visit, then only hidden, so coming back is instant and the coach keeps its thread.
+  const met = useRef(new Set<string>()).current;
+  met.add(tab);
   const scored = d.score?.recovery != null;
   const asked = !isToday || !scored || d.checkIn != null;
   const recovery = asked ? (d.score?.recovery ?? null) : null;
@@ -371,14 +412,18 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
       <header className="top">
         <Brand />
         <nav aria-label="Main" className={PHONE ? 'dock' : undefined}>
-          <button aria-current={view === 'day' ? 'page' : undefined} onClick={() => open('day')}>
-            Day
-          </button>
-          <button aria-current={view === 'trends' ? 'page' : undefined} onClick={() => open('trends')}>
-            Trends
-          </button>
-          <button onClick={() => setAsking(true)}>Coach</button>
-          <button onClick={() => setSettings(true)}>Settings</button>
+          {(
+            [
+              ['day', 'Day', () => open('day')],
+              ['trends', 'Trends', () => open('trends')],
+              ['coach', 'Coach', coach],
+              ['settings', 'Settings', adjust],
+            ] as const
+          ).map(([key, name, go]) => (
+            <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={go}>
+              {name}
+            </button>
+          ))}
         </nav>
         {view === 'day' && (
           <div className="days">
@@ -395,12 +440,13 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
         )}
       </header>
 
-      {view === 'trends' ? (
-        <div className="sheet alone">
+      {met.has('trends') && (
+        <div className="sheet alone" hidden={tab !== 'trends'}>
           <Trends metric={metric} onMetric={setMetric} />
         </div>
-      ) : (
-        <main>
+      )}
+      {met.has('day') && (
+        <main hidden={tab !== 'day'}>
           <section className="hero" key={date}>
             <div className="hero-words">
               <h1>{words.title}</h1>
@@ -457,15 +503,13 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
           </div>
         </main>
       )}
-      {asking && (
+      {(PHONE ? met.has('coach') : asking) && (
         <Ask
+          hidden={PHONE && tab !== 'coach'}
           profile={profile}
           sample={sample}
           onClose={() => setAsking(false)}
-          onSettings={() => {
-            setAsking(false);
-            setSettings(true);
-          }}
+          onSettings={adjust}
         />
       )}
       {planning && <Tonight profile={profile} onClose={() => setPlanning(false)} />}

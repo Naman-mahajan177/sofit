@@ -146,7 +146,7 @@ function Night({ d }: { d: Day }) {
             <line key={s.a} x1={x(s.a)} x2={x(s.a)} y1={y(list[i].l) + 8} y2={y(s.l) + 8} className="step" />
           ))}
           {list.map((s, i) => (
-            <g key={s.a} onPointerEnter={() => setAt(i)}>
+            <g key={s.a} onPointerEnter={(e) => e.pointerType === 'mouse' && setAt(i)} onClick={() => setAt(i)}>
               <rect x={x(s.a)} y={y(s.l) - 14} width={Math.max(4, x(s.b) - x(s.a))} height="44" fill="transparent" />
               <rect x={x(s.a) - 0.5} y={y(s.l)} width={Math.max(3, x(s.b) - x(s.a) + 1)} height="16" rx={Math.min(8, Math.max(1.5, (x(s.b) - x(s.a)) / 2))} className={`stage s${s.l} ${at != null && at !== i ? 'faded' : ''}`} />
             </g>
@@ -183,7 +183,7 @@ function Nights({ d }: { d: Day }) {
             <b>{parseIsoDate(shown.date).toLocaleDateString(undefined, { weekday: 'long' })}</b>, {clock(shown.start)} to {clock(shown.end)}, {formatDuration(d.slept.get(shown.date) ?? shown.minutes_asleep)} asleep
           </>
         ) : have.length < 4 ? (
-          `Bedtime to wake-up. ${have.length === 1 ? 'One night' : `${have.length} nights`} so far, and this fills up as you wear the band.`
+          `Bedtime to wake-up, ${have.length === 1 ? 'one night' : `${have.length} nights`} so far.`
         ) : (
           'Bedtime to wake-up over two weeks. Pick a night to open it.'
         )}
@@ -209,7 +209,7 @@ function Nights({ d }: { d: Day }) {
                 role={n ? 'button' : undefined}
                 tabIndex={n ? 0 : undefined}
                 aria-label={n ? `${name}: ${clock(n.start)} to ${clock(n.end)}, ${formatDuration(n.minutes_asleep)} asleep. Open this day` : undefined}
-                onPointerEnter={() => setAt(n ? date : null)}
+                onPointerEnter={(e) => e.pointerType === 'mouse' && setAt(n ? date : null)}
                 onFocus={() => setAt(n ? date : null)}
                 onClick={() => n && setDate(date)}
                 onKeyDown={(e) => e.key === 'Enter' && n && setDate(date)}>

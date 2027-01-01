@@ -1,3 +1,4 @@
+import * as IntentLauncher from 'expo-intent-launcher';
 import * as Notifications from 'expo-notifications';
 import { Linking, Platform } from 'react-native';
 
@@ -135,10 +136,11 @@ export async function saveBedtimeReminder(r: BedtimeReminder): Promise<BedtimeRe
 /** Opens the Google Health (formerly Fitbit) app so the band's Smart Wake can be set there. */
 export async function openGoogleHealthApp() {
   try {
-    await Linking.openURL('fitbit://');
+    if (Platform.OS === 'android') IntentLauncher.openApplication('com.fitbit.FitbitMobile');
+    else await Linking.openURL('https://www.fitbit.com/in-app/today');
     return;
   } catch {
-    // App not installed or scheme not handled; fall through to the store.
+    // Not installed: fall through to the store.
   }
   const store =
     Platform.OS === 'android'

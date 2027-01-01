@@ -25,7 +25,7 @@ const DOING: Record<string, string> = {
 
 type Turn = { q: string; a: string; failed?: string };
 
-export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile; sample: boolean; onClose: () => void; onSettings: () => void }) {
+export function Ask({ profile, sample, hidden = false, onClose, onSettings }: { profile: Profile; sample: boolean; hidden?: boolean; onClose: () => void; onSettings: () => void }) {
   const settings = useAppStore((s) => s.settings);
   const bump = useAppStore((s) => s.bumpData);
   const [ais, setAis] = useState<Ai[] | null>(null);
@@ -63,9 +63,9 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
   }, [ais]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
-  }, [turns, doing]);
+  }, [turns, doing, hidden]);
   useEffect(() => () => abort.current?.abort(), []);
-  useBack(onClose);
+  useBack(onClose, !hidden);
 
   const write = async () => {
     setBriefing(true);
@@ -127,7 +127,7 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
 
   const ideas = scored ? ['Why is my recovery what it is today?', 'How should I train today?', 'Compare this week to last week'] : ['How did I sleep last night?', 'How should I train today?', 'How can I get more deep sleep?'];
   return (
-    <aside className="ask" role="dialog" aria-label="Coach" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+    <aside className={PHONE ? 'ask page' : 'ask'} hidden={hidden} role="dialog" aria-label="Coach" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
       <header>
         <div>
           <h2>Coach</h2>
@@ -145,9 +145,11 @@ export function Ask({ profile, sample, onClose, onSettings }: { profile: Profile
               Delete chat
             </button>
           )}
-          <button className="round" onClick={onClose} aria-label="Close the coach">
-            <Cross />
-          </button>
+          {!PHONE && (
+            <button className="round" onClick={onClose} aria-label="Close the coach">
+              <Cross />
+            </button>
+          )}
         </div>
       </header>
       <div className="ask-scroll">

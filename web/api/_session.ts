@@ -63,7 +63,8 @@ export const sessionCookie = (s: Session) => cookie(SESSION, seal(s, 'session'),
 export const clearSession = () => cookie(SESSION, '', 0);
 export function readSession(req: Request): Session | null {
   const s = unseal<Session>(cookies(req)[SESSION], 'session');
-  return s?.version && (s.remember || Date.now() - s.since < SHORT) ? s : null;
+  // Browsers drop old cookies, but a copied one would not drop itself.
+  return s?.version && Date.now() - s.since < (s.remember ? YEAR * 1000 : SHORT) ? s : null;
 }
 
 export const pendingCookie = (p: Pending) => cookie(PENDING, seal(p, 'login'), 600);
