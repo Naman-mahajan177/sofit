@@ -1,6 +1,11 @@
 name: Build Cirrus
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the download
+        type: boolean
+        default: true
 permissions:
   contents: read
   actions: read
@@ -51,6 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: app, path: Cirrus.apk, retention-days: 14 }
       - name: Publish one plain download
+        if: inputs.publish
         run: |
           v=$(node -p "require('./app.json').expo.version")
           gh release create "v$v" Cirrus.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Cirrus $v" --notes "For one phone." || gh release upload "v$v" Cirrus.apk --repo "$GITHUB_REPOSITORY" --clobber
@@ -99,7 +105,7 @@ jobs:
       - run: adb uninstall com.sofit.app; python3 -u scripts/emulator_test.py selftest cirrus-selftest.apk
       - name: Join screenshots
         if: always()
-        run: sudo apt-get install -y -q imagemagick > /dev/null; montage [1-6]-*.png -resize 360x -geometry +8+8 -tile 6x screens.png || true
+        run: sudo apt-get install -y -q imagemagick > /dev/null; montage [1-9]-*.png -resize 360x -geometry +8+8 -tile 6x screens.png || true
       - uses: actions/upload-artifact@v7
         if: always()
         with: { path: screens.png, archive: false }
