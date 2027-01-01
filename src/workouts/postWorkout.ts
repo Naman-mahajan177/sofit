@@ -71,7 +71,8 @@ async function run(now: number): Promise<number> {
   let blocked: boolean | null = null;
   const report = (w: WorkoutRow, state: MessageStatus['state'], at = now) =>
     kvSet('workouts:status', { workout: workoutName(w), state, at } satisfies MessageStatus);
-  for (const w of getWorkoutsRange(addDays(today(), -1), today())) {
+  // Oldest first, so the status shown in Settings ends on the newest one.
+  for (const w of getWorkoutsRange(addDays(today(), -1), today()).reverse()) {
     if (sent.some((s) => overlapMs(s, w) > 0)) continue;
     const strain = strainForWorkout(w, profile);
     const decision = decide(w, strain, now);

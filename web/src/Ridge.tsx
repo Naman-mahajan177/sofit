@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import type { SleepStageType } from '@/db/types';
+import { formatClock, formatDuration, minutesOfDay } from '@/lib/date';
+import { workoutName } from '@/workouts/summary';
+
+import type { dayLine, Moment, Workout } from './data';
+
+export function useWidth<T extends Element>(): [React.RefObject<T | null>, number] {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!ref.current) return;
+    const o = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    o.observe(ref.current);
+    return () => o.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+export const clock = (t: number | string) => formatClock(minutesOfDay(t));
+export const STAGE: Record<SleepStageType, string> = { AWAKE: 'Awake', RESTLESS: 'Restless', REM: 'REM sleep', LIGHT: 'Light sleep', DEEP: 'Deep sleep', ASLEEP: 'Asleep' };
+
+const FLOOR = 44;
+
+/** A smooth curve through the points that never overshoots them, so a peak is as high as the heart rate was. */
+export function curve(p: [number, number][]): string {
+  if (!p.length) return '';
+  const slope = p.map((_, i) => {
+    const a = p[i - 1];
+    const b = p[i];
+    const c = p[i + 1];
+    if (!a || !c) return 0;
+    const l = (b[1] - a[1]) / (b[0] - a[0]);
+    const r = (c[1] - b[1]) / (c[0] - b[0]);
+    return l * r <= 0 ? 0 : (2 * l * r) / (l + r);
+  });
+  return p.reduce((d, [x, y], i) => {
+    if (!i) return `M${x.toFixed(1)},${y.toFixed(1)}`;
+    const [x0, y0] = p[i - 1];
+    const k = (x - x0) / 3;
+    return `${d}C${(x0 + k).toFixed(1)},${(y0 + k * slope[i - 1]).toFixed(1)} ${(x - k).toFixed(1)},${(y - k * slope[i]).toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)}`;
+  }, '');
+}
+
+const soften = (v: (number | null)[]) =>
+  v.map((b, i) => {
+    if (b == null) return null;
+    const near = [v[i - 1], b, b, v[i + 1]].filter((x): x is number => x != null);
+    return near.reduce((s, x) => s + x, 0) / near.length;
+  });
+
+/** Consecutive moments for which `pick` gives the same non-null answer. */
+function runs(moments: Moment[], pick: (m: Moment) => string | null): { key: string; a: number; b: number }[] {
+  const out: { key: string; a: number; b: number }[] = [];
+  moments.forEach((m, i) => {
+    const key = pick(m);
+    const last = out.at(-1);
+    if (key == null) return;
+    if (last && last.key === key && last.b === i - 1) last.b = i;
+    else out.push({ key, a: i, b: i });
+  });
+  return out;
+}
+
+/** The day as hills: height is heart rate, the valley is sleep, and the peaks are workouts. Yesterday stands behind in the haze. */
+export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<typeof dayLine>; workouts: Workout[]; asleepMin: number | null; live: boolean }) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [at, setAt] = useState<number | null>(null);
+  const height = width < 700 ? 210 : 290;
+  const land = 52;
+  const { moments } = line;
+  const has = moments.some((m) => m.bpm != null);
+
+  const shape = useMemo(() => {
+    if (!width) return null;
+    const raw = moments.map((m) => m.bpm);
+    const end = raw.findLastIndex((v) => v != null);
+    // The band is usually some minutes behind. The land stays level until it catches up, rather than dropping away.
+    const mine = soften(raw.map((v, i) => (live && i > end && i <= end + 12 && end >= 0 ? raw[end] : v)));
+    const earlier = soften(moments.map((m) => m.earlier));
+    const top = Math.max(142, ...mine.map((v) => v ?? 0), ...earlier.map((v) => v ?? 0));
+    const x = (i: number) => (i / (moments.length - 1)) * width;
+    const y = (bpm: number | null) => height - land - ((Math.max(FLOOR, bpm ?? FLOOR) - FLOOR) / (top - FLOOR)) * (height - land - 62);
+    const points = mine.map((v, i) => [x(i), y(v)] as [number, number]);
+    const close = ` L${width},${height} L0,${height} Z`;
+    return { x, y, points, end, front: curve(points) + close, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
+  }, [moments, width, height, live]);
+
+  const asleep = runs(moments, (m) => (m.stage ? 'sleep' : null)).filter((r) => r.b - r.a > 4);
+  const sessions = runs(moments, (m) => m.workout);
+  const point = at == null ? null : moments[at];
+  const every = width < 700 ? 6 : 3;
+  const ticks = moments.map((m, i) => ({ i, d: new Date(m.ts * 1000) })).filter(({ i, d }) => d.getMinutes() === 0 && d.getHours() % every === 0 && i > 3 && i < moments.length - 4);
+
+  const describe = (m: Moment) => {
+    const name = m.workout ? workoutName(workouts.find((w) => w.w.start === m.workout)!.w) : m.stage ? STAGE[m.stage] : null;
+    return [m.bpm != null ? `${Math.round(m.bpm)} bpm` : live && moments.indexOf(m) > (shape?.end ?? 0) ? 'Not here yet' : 'No heart rate', name].filter(Boolean).join(', ');
+  };
+  const move = (clientX: number, box: DOMRect) => setAt(Math.max(0, Math.min(moments.length - 1, Math.round(((clientX - box.left) / box.width) * (moments.length - 1)))));
+
+  return (
+    <div
+      ref={ref}
+      className="ridge"
+      style={{ height }}
+      tabIndex={has ? 0 : -1}
+      role="slider"
+      aria-label="Heart rate over the last 24 hours. Use the arrow keys to read it."
+      aria-valuemin={0}
+      aria-valuemax={moments.length - 1}
+      aria-valuenow={at ?? moments.length - 1}
+      aria-valuetext={point ? `${clock(point.ts * 1000)}, ${describe(point)}` : 'Not reading'}
+      onPointerMove={(e) => move(e.clientX, e.currentTarget.getBoundingClientRect())}
+      onPointerDown={(e) => move(e.clientX, e.currentTarget.getBoundingClientRect())}
+      onPointerLeave={() => setAt(null)}
+      onBlur={() => setAt(null)}
+      onKeyDown={(e) => {
+        const by = { ArrowLeft: -1, ArrowRight: 1, PageDown: -12, PageUp: 12 }[e.key];
+        if (!by) return;
+        e.preventDefault();
+        setAt((a) => Math.max(0, Math.min(moments.length - 1, (a ?? moments.length - 1) + by)));
+      }}>
+      {shape && (
+        <svg width={width} height={height} className="ridge-svg">
+          {shape.back && <path d={shape.back} className="ridge-back" />}
+          <path d={shape.front} className="ridge-front" />
+          {asleep.map((r) => (
+            <path key={r.a} d={curve(shape.points.slice(r.a, r.b + 1))} className="ridge-edge is-sleep" />
+          ))}
+          {sessions.map((r) => (
+            <path key={r.key} d={curve(shape.points.slice(Math.max(0, r.a - 1), r.b + 2))} className="ridge-edge is-workout" />
+          ))}
+          {ticks.map(({ i, d }) => (
+            <text key={i} x={shape.x(i)} y={height - 18} textAnchor="middle" className="ridge-tick">
+              {formatClock(d.getHours() * 60).replace(':00', '')}
+            </text>
+          ))}
+          {asleep.map((r) => {
+            const mid = shape.points[Math.round((r.a + r.b) / 2)];
+            const lowest = Math.min(...shape.points.slice(r.a, r.b + 1).map((p) => p[1]));
+            return shape.x(r.b) - shape.x(r.a) > 130 && at == null ? (
+              <text key={r.a} x={mid[0]} y={lowest - 16} textAnchor="middle" className="ridge-label">
+                Asleep {formatDuration(asleepMin && r.b - r.a > 24 ? asleepMin : (r.b - r.a + 1) * 5)}
+              </text>
+            ) : null;
+          })}
+          {at == null &&
+            sessions.map((r) => {
+              const peak = shape.points.slice(r.a, r.b + 1).reduce((p, q) => (q[1] < p[1] ? q : p));
+              const x = Math.max(74, Math.min(width - 84, peak[0]));
+              const found = workouts.find((w) => w.w.start === r.key)!;
+              return (
+                <g key={r.key}>
+                  <line x1={peak[0]} x2={peak[0]} y1={peak[1] - 6} y2={peak[1] - 20} className="ridge-leader" />
+                  <text x={x} y={peak[1] - 28} textAnchor="middle" className="ridge-label">
+                    {workoutName(found.w)}
+                    {found.hr ? `, ${found.hr.peakHr} bpm` : ''}
+                  </text>
+                </g>
+              );
+            })}
+          {live && shape.end >= 0 && at == null && (
+            <g className="ridge-now">
+              <circle cx={Math.min(width - 9, shape.x(shape.end))} cy={shape.points[shape.end][1]} r="5" className="ridge-pulse" />
+              <circle cx={Math.min(width - 9, shape.x(shape.end))} cy={shape.points[shape.end][1]} r="4.5" />
+            </g>
+          )}
+          {at != null && (
+            <g className="ridge-read">
+              <line x1={shape.x(at)} x2={shape.x(at)} y1="0" y2={height - land + 14} />
+              {point?.bpm != null && <circle cx={shape.x(at)} cy={shape.points[at][1]} r="5" />}
+            </g>
+          )}
+        </svg>
+      )}
+      {point && shape && (
+        <div className="ridge-tip" style={{ left: Math.max(8, Math.min(width - 236, shape.x(at!) + 14)) }}>
+          <strong>{clock(point.ts * 1000)}</strong>
+          <span>{describe(point)}</span>
+          {point.earlier != null && <small>{Math.round(point.earlier)} bpm a day earlier</small>}
+        </div>
+      )}
+      {!has && <p className="ridge-empty">No heart rate for this day.</p>}
+    </div>
+  );
+}

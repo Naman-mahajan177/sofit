@@ -1,7 +1,8 @@
 import { type ApiDate, toApiDate } from '@/lib/date';
 import { getAccessToken } from './auth';
 
-const BASE = 'https://health.googleapis.com/v4';
+// The web version goes through its own server, which holds the sign-in.
+const BASE = process.env.EXPO_PUBLIC_HEALTH_BASE ?? 'https://health.googleapis.com/v4';
 
 export const WEARABLES = 'users/me/dataSourceFamilies/google-wearables';
 export const ALL_SOURCES = 'users/me/dataSourceFamilies/all-sources';
@@ -34,6 +35,7 @@ async function request<T>(path: string, opts: RequestOptions = {}, attempt = 0):
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json',
+      ...(BASE.startsWith('/') ? { 'X-Cirrus': '1' } : {}),
       ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
