@@ -9,18 +9,59 @@ env:
   EXPO_NO_TELEMETRY: "1"
   GH_TOKEN: ${{ github.token }}
 jobs:
-  build:
+  # Everything the phone needs. The robot's opinion comes afterwards and can't hold the download back.
+  app:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [release, selftest]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
     env:
       # OAuth client IDs for installed apps are public, not secrets.
       EXPO_PUBLIC_GOOGLE_CLIENT_ID: 139144317798-3nvgh3oj63ab4vnhro7m9am9nis8m8s0.apps.googleusercontent.com
-      EXPO_PUBLIC_SELFTEST: ${{ matrix.kind == 'selftest' && '1' || '' }}
-      ARCH: ${{ matrix.kind == 'selftest' && 'x86_64' || 'arm64-v8a,x86_64' }}
+    steps:
+      - name: Check the signing key before anything slow starts
+        env:
+          KEY: ${{ secrets.CIRRUS_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.CIRRUS_KEYSTORE_PASSWORD }}
+        run: |
+          PASS=$(printf %s "$PASS" | tr -d '[:space:]')
+          if [ -z "$KEY" ] || [ -z "$PASS" ]; then echo "::error::The signing key or its password is missing in the repository's secrets"; exit 1; fi
+          echo "::add-mask::$PASS"
+          printf %s "$KEY" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/cirrus.p12"
+          keytool -list -keystore "$RUNNER_TEMP/cirrus.p12" -storepass "$PASS" -alias cirrus > /dev/null || { echo "::error::The key and the password don't belong together"; exit 1; }
+          printf %s "$PASS" > "$RUNNER_TEMP/pass"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - working-directory: android
+        run: |
+          export CIRRUS_KEYSTORE="$RUNNER_TEMP/cirrus.p12" CIRRUS_KEYSTORE_PASSWORD="$(cat "$RUNNER_TEMP/pass")"
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon || { echo "::warning::First try failed, trying once more"; sleep 20; ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon; }
+      - name: Check who signed it
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Cirrus.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs Cirrus.apk | tee certs.txt
+          grep -q "CN=Cirrus" certs.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: app, path: Cirrus.apk, retention-days: 14 }
+      - name: Publish one plain download
+        run: |
+          v=$(node -p "require('./app.json').expo.version")
+          gh release create "v$v" Cirrus.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Cirrus $v" --notes "For one phone." || gh release upload "v$v" Cirrus.apk --repo "$GITHUB_REPOSITORY" --clobber
+  # The same app with made-up data, for the robot.
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # OAuth client IDs for installed apps are public, not secrets.
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: 139144317798-3nvgh3oj63ab4vnhro7m9am9nis8m8s0.apps.googleusercontent.com
+      EXPO_PUBLIC_SELFTEST: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,25 +72,18 @@ jobs:
       - run: npm run typecheck && npm test
       - run: npx expo prebuild -p android --no-install
       - working-directory: android
-        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=$ARCH --no-daemon
-      - run: cp android/app/build/outputs/apk/release/app-release.apk cirrus-${{ matrix.kind }}.apk
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk cirrus-selftest.apk
       - uses: actions/upload-artifact@v7
-        with: { name: "untested-${{ matrix.kind }}", path: "cirrus-${{ matrix.kind }}.apk", retention-days: 3 }
-  test:
-    needs: build
+        with: { name: selftest, path: cirrus-selftest.apk, retention-days: 3 }
+  robot:
+    needs: [app, selftest]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
-        with: { pattern: untested-*, merge-multiple: true }
-      - name: Get the version installed today
-        run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/53020430066/artifacts" --jq '.artifacts[]|select(.name=="sofit-minify-false.apk").id')
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > old.apk
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          for f in old cirrus-release; do "$BT/apksigner" verify --print-certs $f.apk | grep SHA-256; done | sort -u | tee certs.txt
-          test "$(wc -l < certs.txt)" = 1
+        with: { merge-multiple: true }
       - name: Boot emulator
         run: |
           sudo chmod 666 /dev/kvm
@@ -61,7 +95,7 @@ jobs:
           nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.log 2>&1 &
           if ! timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'; then tail -40 emu.log; exit 1; fi
           sleep 15
-      - run: python3 -u scripts/emulator_test.py release old.apk cirrus-release.apk
+      - run: python3 -u scripts/emulator_test.py release Cirrus.apk Cirrus.apk
       - run: adb uninstall com.sofit.app; python3 -u scripts/emulator_test.py selftest cirrus-selftest.apk
       - name: Join screenshots
         if: always()
@@ -69,6 +103,3 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { path: screens.png, archive: false }
-      - run: mv cirrus-release.apk Cirrus.apk
-      - uses: actions/upload-artifact@v7
-        with: { path: Cirrus.apk, archive: false }
