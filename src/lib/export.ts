@@ -1,5 +1,6 @@
-import { getCheckIns, getDailyRange, getMainSleep, getNotes, getScoresRange, getWorkoutsRange } from '@/db/repo';
+import { getCheckIns, getDailyRange, getNotes, getScoresRange, getWorkoutsRange } from '@/db/repo';
 import { addDays, today } from '@/lib/date';
+import { napsBefore, nightOf } from '@/scores/compute';
 import { durationMin, workoutName } from '@/workouts/summary';
 
 function cell(v: string | number | null | undefined): string {
@@ -21,8 +22,8 @@ export function buildExport(): string {
   const days = getDailyRange(from, to).map((d) => {
     const s = scores.get(d.date);
     return [
-      d.date, feel.get(d.date), s?.recovery, s?.strain, s?.sleep_perf, getMainSleep(d.date)?.minutes_asleep,
-      d.hrv, d.rhr, d.resp, d.temp_nightly, d.temp_baseline, d.spo2, d.steps,
+      d.date, feel.get(d.date), s?.recovery, s?.strain, s?.sleep_perf, nightOf(d.date)?.asleep, napsBefore(addDays(d.date, 1)).minutes,
+      d.hrv, d.rhr, d.night_hrv, d.night_hr, d.resp, d.temp_nightly, d.temp_baseline, d.spo2, d.steps,
     ];
   });
   const workouts = getWorkoutsRange(from, to).map((w) => {
@@ -31,7 +32,7 @@ export function buildExport(): string {
   });
   return [
     table(
-      ['date', 'feel_1_5', 'recovery', 'strain', 'sleep_perf', 'asleep_min', 'hrv', 'rhr', 'resp', 'temp', 'temp_base', 'spo2', 'steps'],
+      ['date', 'feel_1_5', 'recovery', 'strain', 'sleep_perf', 'asleep_min', 'naps_min', 'hrv', 'rhr', 'night_hrv', 'night_hr', 'resp', 'temp', 'temp_base', 'spo2', 'steps'],
       days,
     ),
     table(['start', 'name', 'source', 'minutes', 'workout_strain', 'effort_0_10'], workouts),

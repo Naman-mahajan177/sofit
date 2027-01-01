@@ -11,6 +11,13 @@ export function mean(values: (number | null | undefined)[]): number | null {
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }
 
+export function median(values: (number | null | undefined)[]): number | null {
+  const v = present(values).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+}
+
 export function stdDev(values: (number | null | undefined)[]): number | null {
   const v = present(values);
   if (v.length < 2) return null;

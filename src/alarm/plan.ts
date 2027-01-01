@@ -1,7 +1,6 @@
-import { getScore, kvGet } from '@/db/repo';
+import { kvGet } from '@/db/repo';
 import { today } from '@/lib/date';
-import { sleepDebtAfter } from '@/scores/compute';
-import { sleepNeed } from '@/scores/sleep';
+import { needAfter } from '@/scores/compute';
 import type { Profile } from '@/store/settings';
 
 export type Alarm = {
@@ -25,13 +24,8 @@ export function loadBedtimeReminder(): BedtimeReminder {
   return kvGet<BedtimeReminder>('bedtime', { enabled: false, hour: 22, minute: 30, notificationId: null });
 }
 
-/** Tonight's sleep need from today's strain and the last three nights. */
-export function tonightSleepNeed(profile: Profile): { need: number; debt: number; strain: number | null } {
-  const date = today();
-  const debt = sleepDebtAfter(date, profile);
-  const strain = getScore(date)?.strain ?? null;
-  return { need: sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: strain, debtMin: debt }), debt, strain };
-}
+/** Tonight's sleep need from today's strain and naps and the last three nights. */
+export const tonightSleepNeed = (profile: Profile) => needAfter(today(), profile);
 
 /** Bedtime (minutes of day) so that `need` minutes asleep end at the wake time, allowing time to fall asleep. */
 export function suggestedBedtime(wakeMinutes: number, needMinutes: number, latencyMinutes = 15): number {

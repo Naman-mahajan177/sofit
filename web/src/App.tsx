@@ -426,7 +426,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
               <p className="pulse">{isToday && line.latest ? <><b>{Math.round(line.latest.bpm)}</b>bpm{now - line.latest.ts * 1000 < 120_000 ? ' now' : `, ${relativeTime(line.latest.ts * 1000)}`}</> : peak ? <><b>{Math.round(peak)}</b>bpm peak</> : null}</p>
               <dl>
                 <div className="g-recovery">
-                  <dt>Recovery</dt>
+                  <dt>{recovery != null && (d.details.recovery?.baselineDays ?? 14) < 14 ? 'Recovery, early' : 'Recovery'}</dt>
                   <dd className={recovery == null ? 'text' : ''}>{recovery != null ? <>{recovery}<small>%</small></> : scored ? 'Rate first' : learning ? <>{learning.done} of {learning.of} nights<small>first score {friendlyDate(addDays(date, MIN_BASELINE - nightsSoFar))}</small></> : whenReady}</dd>
                 </div>
                 <div className="g-sleep">
@@ -440,7 +440,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
               </dl>
             </div>
           </section>
-          <Ridge line={line} workouts={d.around} asleepMin={d.sleep?.minutes_asleep ?? null} live={isToday} />
+          <Ridge line={line} workouts={d.around} sleeps={[...(d.sleep ? [d.sleep] : []), ...d.naps.list]} live={isToday} />
           <div className="ground">
           <div className="sheet">
             {PHONE && isToday && <Alerts />}

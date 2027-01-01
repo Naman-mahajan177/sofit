@@ -1,5 +1,6 @@
 import type { Snapshot, Write } from '@/ui/protocol';
 import type { CheckIn, DailyField, DailyRow, HrMinute, ScoreRow, SleepRow, WorkoutNote, WorkoutRow } from '@/db/types';
+import { pickNight } from '@/scores/naps';
 
 /**
  * The phone app's database, kept in memory and saved to this browser. Same functions and same results as
@@ -117,7 +118,7 @@ export function kvDelete(key: string) {
 
 const DAY: Omit<DailyRow, 'date'> = {
   rhr: null, hrv: null, hrv_deep: null, spo2: null, spo2_low: null, resp: null, temp_nightly: null, temp_baseline: null, vo2max: null,
-  cardio_fitness: null, steps: null, distance_m: null, calories: null, azm_fat: null, azm_cardio: null, azm_peak: null,
+  cardio_fitness: null, steps: null, distance_m: null, calories: null, azm_fat: null, azm_cardio: null, azm_peak: null, night_hrv: null, night_hr: null,
 };
 
 export function upsertDaily(date: string, fields: Partial<Record<DailyField, number | string | null>>) {
@@ -143,17 +144,19 @@ export function upsertSleep(row: SleepRow) {
   changed();
 }
 
+export function replaceSleep(from: string, endExcl: string, rows: SleepRow[]) {
+  for (const s of Object.values(db.sleep)) if (s.date >= from && s.date < endExcl) delete db.sleep[s.id];
+  rows.forEach(upsertSleep);
+  changed();
+}
+
 export function getMainSleep(date: string): SleepRow | null {
-  return (
-    Object.values(db.sleep)
-      .filter((s) => s.date === date)
-      .sort((a, b) => b.is_main - a.is_main || (b.minutes_asleep ?? -1) - (a.minutes_asleep ?? -1))[0] ?? null
-  );
+  return pickNight(Object.values(db.sleep).filter((s) => s.date === date));
 }
 
 export const getSleepRange = (from: string, to: string, mainOnly = true): SleepRow[] =>
   between(db.sleep, from, to)
-    .filter((s) => !mainOnly || s.is_main === 1)
+    .filter((s) => !mainOnly || getMainSleep(s.date)?.id === s.id)
     .sort((a, b) => a.start.localeCompare(b.start));
 
 // ---- workouts ----

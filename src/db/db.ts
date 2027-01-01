@@ -75,6 +75,10 @@ const MIGRATIONS: string[] = [
     feel INTEGER NOT NULL
   );
   `,
+  `
+  ALTER TABLE daily ADD COLUMN night_hrv REAL;
+  ALTER TABLE daily ADD COLUMN night_hr REAL;
+  `,
 ];
 
 function migrate(db: SQLite.SQLiteDatabase) {

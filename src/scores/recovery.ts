@@ -17,12 +17,23 @@ export type RecoveryBaseline = {
 };
 
 const MIN_BASELINE_DAYS = 4;
+/** Ordinary night-to-night spread: HRV as a share (natural log), resting heart rate in bpm, breaths a minute. */
+const TYPICAL = { hrv: 0.15, rhr: 2.5, resp: 0.5 };
 
-function zScore(value: number | null, history: number[], minSd: number, invert = false): number | null {
-  if (value == null || history.length < MIN_BASELINE_DAYS) return null;
-  const m = mean(history)!;
-  const sd = Math.max(stdDev(history) ?? minSd, minSd);
-  const z = (value - m) / sd;
+/** How many nights' worth of trust the typical spread gets against the user's own. */
+const PRIOR_NIGHTS = 5;
+
+/**
+ * How unusual a night is for this person. A handful of nights can look far steadier than someone really is, and then a
+ * small change reads as a crash, so their own spread is blended with a typical one until there is enough of it. The
+ * average of a few nights is uncertain too, which the last factor allows for.
+ */
+function zScore(value: number | null, history: number[], typicalSd: number, invert = false): number | null {
+  const n = history.length;
+  if (value == null || n < MIN_BASELINE_DAYS) return null;
+  const own = stdDev(history) ?? typicalSd;
+  const sd = Math.sqrt(((n - 1) * own ** 2 + PRIOR_NIGHTS * typicalSd ** 2) / (n - 1 + PRIOR_NIGHTS)) * Math.sqrt(1 + 1 / n);
+  const z = (value - mean(history)!) / sd;
   return clamp(invert ? -z : z, -3, 3);
 }
 
@@ -33,9 +44,9 @@ function zScore(value: number | null, history: number[], minSd: number, invert =
  */
 export function computeRecovery(input: RecoveryInput, baseline: RecoveryBaseline) {
   const hrvHistory = present(baseline.hrv).filter((v) => v > 0).map(Math.log);
-  const hrvZ = input.hrv != null && input.hrv > 0 ? zScore(Math.log(input.hrv), hrvHistory, 0.05) : null;
-  const rhrZ = zScore(input.rhr, present(baseline.rhr), 1, true);
-  const respZ = zScore(input.resp, present(baseline.resp), 0.3, true);
+  const hrvZ = input.hrv != null && input.hrv > 0 ? zScore(Math.log(input.hrv), hrvHistory, TYPICAL.hrv) : null;
+  const rhrZ = zScore(input.rhr, present(baseline.rhr), TYPICAL.rhr, true);
+  const respZ = zScore(input.resp, present(baseline.resp), TYPICAL.resp, true);
   const sleepZ = input.sleepPerf != null ? clamp((input.sleepPerf - 85) / 12, -3, 1.5) : null;
 
   const details: RecoveryDetails = {

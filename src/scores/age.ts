@@ -126,6 +126,9 @@ export function computeBioAge(i: AgeInputs): AgeResult {
       years: clamp(((AGE_NORMS.stepsTarget - i.stepsPerDay) / 2000) * 0.5, -1.5, 1.5),
     });
   }
+  // Health guidelines ask for 150 moderate or 75 vigorous minutes a week, or a mix. Meeting it one way is not a lack.
+  const mixed = (i.moderateMinPerWeek ?? 0) + 2 * (i.vigorousMinPerWeek ?? 0);
+  const lacking = clamp(1 - mixed / AGE_NORMS.moderateTarget, 0, 1);
   if (i.moderateMinPerWeek != null) {
     add({
       key: 'moderate',
@@ -133,7 +136,7 @@ export function computeBioAge(i: AgeInputs): AgeResult {
       value: Math.round(i.moderateMinPerWeek),
       unit: 'min a week',
       target: `> ${AGE_NORMS.moderateTarget}`,
-      years: clamp((AGE_NORMS.moderateTarget - i.moderateMinPerWeek) / AGE_NORMS.moderateTarget, -1.5, 1),
+      years: clamp((AGE_NORMS.moderateTarget - i.moderateMinPerWeek) / AGE_NORMS.moderateTarget, -1.5, lacking),
     });
   }
   if (i.vigorousMinPerWeek != null) {
@@ -143,7 +146,7 @@ export function computeBioAge(i: AgeInputs): AgeResult {
       value: Math.round(i.vigorousMinPerWeek),
       unit: 'min a week',
       target: `> ${AGE_NORMS.vigorousTarget}`,
-      years: clamp((AGE_NORMS.vigorousTarget - i.vigorousMinPerWeek) / AGE_NORMS.vigorousTarget, -1.5, 1),
+      years: clamp((AGE_NORMS.vigorousTarget - i.vigorousMinPerWeek) / AGE_NORMS.vigorousTarget, -1.5, lacking),
     });
   }
   if (i.bmi != null) {

@@ -11,7 +11,7 @@ import type { SleepRow, SleepStage } from '@/db/types';
 import { addDays, ageFrom, daysBetween, formatClock, minutesOfDay, parseIsoDate, today } from '@/lib/date';
 import { round } from '@/lib/stats';
 import { AGE_MIN_NIGHTS } from '@/scores/age';
-import { getAgeSummary, parseDetails } from '@/scores/compute';
+import { getAgeSummary, nightOf, parseDetails } from '@/scores/compute';
 import { fallAsleepMinutes } from '@/scores/sleep';
 import type { Profile } from '@/store/settings';
 import { getStoredDevice } from '@/sync/syncEngine';
@@ -117,8 +117,10 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
           strain_source: details.strain?.source ?? null,
           sleep_performance_pct: s?.sleep_perf ?? null,
           sleep_need_min: s?.sleep_need ?? null,
-          resting_hr: d.rhr,
+          resting_hr_google_smoothed: d.rhr,
+          sleeping_hr: d.night_hr,
           hrv_ms: round(d.hrv, 1),
+          hrv_ms_used_for_recovery: d.night_hrv,
           spo2_pct: round(d.spo2, 1),
           breathing_rate: round(d.resp, 1),
           skin_temp_vs_last_7_nights_c: round(details.recovery?.tempDev, 1),
@@ -136,7 +138,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
       const includeStages = args.include_stages === true && from === to;
       return getSleepRange(from, to, false).map((s) => ({
         date: s.date,
-        main: !!s.is_main,
+        kind: nightOf(s.date)?.pieces.some((p) => p.id === s.id) || nightOf(addDays(s.date, 1))?.pieces.some((p) => p.id === s.id) ? 'night' : 'nap',
         bedtime: clock(s.start),
         wake: clock(s.end),
         asleep_min: s.minutes_asleep,

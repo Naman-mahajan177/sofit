@@ -5,7 +5,10 @@ import { circularMinuteStdDev, clamp } from '@/lib/stats';
 /** Weights for sleep shortfall over the previous nights, most recent first. */
 const DEBT_WEIGHTS = [0.6, 0.3, 0.1];
 
-/** Weighted shortfall vs baseline over the last three nights, capped at 2 hours. */
+/**
+ * Weighted shortfall vs baseline over the last three nights, capped at 2 hours. Each figure is the night plus whatever
+ * the naps before it had already covered, so sleeping less after a nap is not called a debt.
+ */
 export function sleepDebt(baselineMin: number, previousAsleep: (number | null)[]): number {
   let debt = 0;
   DEBT_WEIGHTS.forEach((w, i) => {

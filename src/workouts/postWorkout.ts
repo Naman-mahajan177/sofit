@@ -2,19 +2,18 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import {
-  getDaily,
   getHrMinutes,
   getNotes,
   getScore,
   getWorkoutsRange,
   kvGet,
   kvSet,
-  latestDailyValue,
   saveNote,
 } from '@/db/repo';
 import type { WorkoutRow } from '@/db/types';
 import { addDays, today } from '@/lib/date';
 import { Channels, configureNotifications, notificationsBlocked, WORKOUT_CATEGORY } from '@/lib/notifications';
+import { restingFor } from '@/scores/compute';
 import { effectiveMaxHr } from '@/scores/strain';
 import { loadProfile, loadSettings, type Profile } from '@/store/settings';
 
@@ -26,7 +25,7 @@ type Sent = { start: string; end: string };
 export function strainForWorkout(w: WorkoutRow, profile: Profile): WorkoutStrain | null {
   const from = new Date(w.start).getTime() / 1000;
   const to = new Date(w.end).getTime() / 1000;
-  const restingHr = getDaily(w.date)?.rhr ?? latestDailyValue('rhr', w.date)?.value ?? 60;
+  const restingHr = restingFor(w.date);
   return workoutStrain(w, getHrMinutes(from - 60, to), {
     restingHr,
     maxHr: effectiveMaxHr(profile),

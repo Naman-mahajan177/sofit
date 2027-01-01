@@ -34,6 +34,8 @@ function day(i: number, patch: Partial<DailyRow> = {}): DailyRow {
     azm_fat: null,
     azm_cardio: null,
     azm_peak: null,
+    night_hrv: null,
+    night_hr: null,
     ...patch,
   };
 }

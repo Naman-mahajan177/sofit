@@ -11,11 +11,12 @@ const clock = () => new Date().toLocaleTimeString(undefined, { hour: 'numeric', 
 
 /** The same plan the app shows, so the coach can't name a different bedtime. */
 function tonight(profile: Profile): string {
-  const { need } = tonightSleepNeed(profile);
+  const { need, naps } = tonightSleepNeed(profile);
   const usual = mean(getSleepRange(addDays(today(), -13), today()).slice(-5).map((n) => minutesOfDay(n.end)));
   const wake = loadAlarms().some((a) => a.enabled) ? nextWakeMinutes(loadAlarms()) : usual;
-  if (wake == null) return `Tonight's plan: ${formatDuration(need)} of sleep.`;
-  return `Tonight's plan, as shown in the app: be asleep by ${formatClock(wake - need)} to get ${formatDuration(need)} and wake at ${formatClock(wake)}.`;
+  const nap = naps.minutes ? `Naps today: ${formatDuration(naps.minutes)} asleep, the last one ending ${formatClock(minutesOfDay(naps.list.at(-1)!.end))}. They already take ${formatDuration(naps.credit)} off tonight. ` : 'No naps recorded today. ';
+  if (wake == null) return `${nap}Tonight's plan: ${formatDuration(need)} of sleep.`;
+  return `${nap}Tonight's plan, as shown in the app: be asleep by ${formatClock(wake - need)} to get ${formatDuration(need)} and wake at ${formatClock(wake)}.`;
 }
 
 function snapshot(profile: Profile): string {
@@ -31,7 +32,7 @@ function snapshot(profile: Profile): string {
   const lines = days.map((d) => {
     const s = scores.get(d.date);
     const soFar = d.date === end ? ` so far, as of ${clock()}` : '';
-    return `${d.date}: recovery ${s?.recovery != null ? `${s.recovery}%` : 'no score'}, strain ${s?.strain ?? 'n/a'}${soFar}, sleep ${s?.sleep_perf ?? 'n/a'}%, RHR ${d.rhr ?? 'n/a'}, HRV ${round(d.hrv) ?? 'n/a'}ms, steps ${d.steps ?? 'n/a'}${soFar}`;
+    return `${d.date}: recovery ${s?.recovery != null ? `${s.recovery}%` : 'no score'}, strain ${s?.strain ?? 'n/a'}${soFar}, sleep ${s?.sleep_perf ?? 'n/a'}%, RHR ${d.rhr ?? 'n/a'}, sleeping HR ${d.night_hr ?? 'n/a'}, HRV ${round(d.hrv) ?? 'n/a'}ms, steps ${d.steps ?? 'n/a'}${soFar}`;
   });
   const scored = scores.get(end)?.recovery != null;
   const nights = present(history.map((h) => h.hrv)).length;
@@ -57,10 +58,11 @@ export function coachSystemPrompt(profile: Profile): string {
 Today is ${today()}. User: ${profileSummary(profile)}.
 
 How the app's scores work:
-- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), resting HR, breathing rate, sleep performance. Skin temperature counts only when it is up together with resting HR or breathing, because a warm or cold room moves it too. Green ≥67, yellow 34 to 66, red <34.
+- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), sleeping HR, breathing rate, sleep performance. Skin temperature counts only when it is up together with sleeping HR or breathing, because a warm or cold room moves it too. Green ≥67, yellow 34 to 66, red <34.
 - Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing. It never includes how hard a workout felt.
 - Effort (1 to 10) is how hard the user said a workout felt. Use it beside strain: high effort with low strain is normal for lifting, and the same workout feeling harder than before is a sign of tiredness.
-- Sleep performance: hours asleep vs sleep need. Need = baseline + extra after high strain + a third of recent sleep debt − naps.
+- Sleep performance: hours asleep vs sleep need. Need = baseline + extra after high strain + a third of recent sleep debt, minus naps since the last night (in full up to 90 minutes a day, half after that). Falling asleep again within 90 minutes of waking counts as the same night. Naps don't change that day's recovery, which is measured overnight.
+- On naps: 20 to 30 minutes before mid-afternoon suits most days. After a short night a longer one is fine. A nap ending within eight hours of bedtime can delay sleep. Regular naps over an hour go with more heart disease in studies, which doesn't show they cause it.
 - Cirrus Age: biological age estimate from VO2 max, RHR, HRV, sleep duration and consistency, steps, zone 1-3 and zone 4-5 minutes, BMI.
 
 Current snapshot:

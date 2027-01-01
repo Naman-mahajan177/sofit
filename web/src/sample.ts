@@ -79,7 +79,7 @@ export function loadSample(now = Date.now()): Profile {
     const part = i === 0 ? Math.max(0.05, Math.min(1, (hourNow - 6) / 16)) : 1;
     upsertDaily(addDays(end, -i), {
       steps: Math.round((6200 + rand(i + 69) * 6400) * part), calories: Math.round((1900 + rand(i + 79) * 750) * Math.max(part, hourNow / 24 / (i === 0 ? 1 : hourNow / 24))),
-      distance_m: 5200 * part, azm_fat: Math.round(22 * part + rand(i) * 12), azm_cardio: Math.round(rand(i + 3) * 24 * part), azm_peak: Math.round(rand(i + 4) * 8 * part),
+      distance_m: 5200 * part, azm_fat: Math.round(22 * part + rand(i) * 12), azm_cardio: Math.round(rand(i + 3) * 24 * part), azm_peak: Math.round(rand(i + 4) * 8 * part), night_hrv: null, night_hr: 54 + Math.round(rand(i + 21) * 5),
     });
   }
 

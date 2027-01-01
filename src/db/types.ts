@@ -16,6 +16,9 @@ export type DailyRow = {
   azm_fat: number | null;
   azm_cardio: number | null;
   azm_peak: number | null;
+  /** Cirrus's own nightly levels from the band's readings, balanced across sleep stages. */
+  night_hrv: number | null;
+  night_hr: number | null;
 };
 
 export type DailyField = Exclude<keyof DailyRow, 'date'>;

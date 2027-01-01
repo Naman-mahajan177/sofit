@@ -3,10 +3,10 @@ import { AGE_MIN_NIGHTS, type AgeFactor } from '@/scores/age';
 import { addDays, friendlyDate, today } from '@/lib/date';
 
 import { type Day, readAge, useRead } from './data';
-import { type MetricKey, METRICS, series, show, usual } from './metrics';
+import { type MetricKey, METRICS, noiseOf, series, show, usual } from './metrics';
 import { curve, useWidth } from './Ridge';
 
-const VITALS: MetricKey[] = ['hrv', 'rhr', 'resp', 'spo2', 'temp', 'vo2max', 'steps', 'calories'];
+const VITALS: MetricKey[] = ['hrv', 'rhr', 'sleephr', 'resp', 'spo2', 'temp', 'vo2max', 'steps', 'calories'];
 
 export function BodySection({ d, profile, onOpen }: { d: Day; profile: Profile; onOpen: (m: MetricKey) => void }) {
   const rows = useRead(() => VITALS.map((key) => ({ key, points: series(key, d.date, 30) })), [d.date]);
@@ -33,7 +33,7 @@ function VitalRow({ metric, points, live, onOpen }: { metric: MetricKey; points:
   // Today's totals are still counting up, so they aren't held against full days.
   const unfinished = live && (metric === 'steps' || metric === 'calories');
   const delta = value != null && base && !unfinished ? value - base.avg : null;
-  const calm = delta != null && Math.abs(delta) < m.noise;
+  const calm = delta != null && Math.abs(delta) < noiseOf(metric, base?.avg ?? null);
   const good = delta == null || calm || !m.good ? null : delta > 0 === (m.good === 'up');
   const note =
     value == null
@@ -65,7 +65,7 @@ function VitalRow({ metric, points, live, onOpen }: { metric: MetricKey; points:
 function Spark({ metric, points, base }: { metric: MetricKey; points: ReturnType<typeof series>; base: number | null }) {
   const [ref, width] = useWidth<HTMLSpanElement>();
   const height = 40;
-  const noise = METRICS[metric].noise;
+  const noise = noiseOf(metric, base);
   const have = points.map((p, i) => ({ i, v: p.value })).filter((p): p is { i: number; v: number } => p.v != null);
   const lo = Math.min(...have.map((p) => p.v), base != null ? base - noise * 1.4 : Infinity);
   const hi = Math.max(...have.map((p) => p.v), base != null ? base + noise * 1.4 : -Infinity);

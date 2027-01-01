@@ -1,3 +1,5 @@
+import { pickNight } from '@/scores/naps';
+
 import { getDb } from './db';
 import type { CheckIn, DailyField, DailyRow, HrMinute, ScoreRow, SleepRow, WorkoutNote, WorkoutRow } from './types';
 
@@ -69,20 +71,24 @@ export function upsertSleep(row: SleepRow) {
   );
 }
 
-/** The main sleep that ended on the given date (the night before it). */
-export function getMainSleep(date: string): SleepRow | null {
-  return getDb().getFirstSync<SleepRow>(
-    'SELECT * FROM sleep WHERE date = ? ORDER BY is_main DESC, minutes_asleep DESC LIMIT 1',
-    date,
-  );
+/** Swaps in what Google holds now, so a sleep that was edited or deleted there doesn't linger. */
+export function replaceSleep(from: string, endExcl: string, rows: SleepRow[]) {
+  const db = getDb();
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM sleep WHERE date >= ? AND date < ?', from, endExcl);
+    rows.forEach(upsertSleep);
+  });
 }
 
+/** The main sleep that ended on the given date (the night before it). A nap is never taken for it. */
+export function getMainSleep(date: string): SleepRow | null {
+  return pickNight(getDb().getAllSync<SleepRow>('SELECT * FROM sleep WHERE date = ?', date));
+}
+
+/** Sleep that ended in these dates: one night per date, or every session with `mainOnly` off. */
 export function getSleepRange(from: string, to: string, mainOnly = true): SleepRow[] {
-  return getDb().getAllSync<SleepRow>(
-    `SELECT * FROM sleep WHERE date >= ? AND date <= ? ${mainOnly ? 'AND is_main = 1' : ''} ORDER BY start`,
-    from,
-    to,
-  );
+  const all = getDb().getAllSync<SleepRow>('SELECT * FROM sleep WHERE date >= ? AND date <= ? ORDER BY start', from, to);
+  return mainOnly ? all.filter((s) => pickNight(all.filter((o) => o.date === s.date))?.id === s.id) : all;
 }
 
 // ---- workouts ----

@@ -5,6 +5,8 @@ import { getAccessToken } from './auth';
 const BASE = process.env.EXPO_PUBLIC_HEALTH_BASE ?? 'https://health.googleapis.com/v4';
 
 export const WEARABLES = 'users/me/dataSourceFamilies/google-wearables';
+/** The band plus what is logged by hand in Google Health. */
+export const GOOGLE = 'users/me/dataSourceFamilies/google-sources';
 export const ALL_SOURCES = 'users/me/dataSourceFamilies/all-sources';
 
 export class HealthApiError extends Error {
@@ -83,6 +85,8 @@ export type DataPoint = {
   /** Where the data came from; platform is FITBIT for the band, HEALTH_CONNECT for apps on the phone. */
   dataSource?: { platform?: string; application?: { packageName?: string } };
   dailyRestingHeartRate?: { date: ApiDate; beatsPerMinute: string };
+  /** One reading per five minutes of sleep. */
+  heartRateVariability?: { sampleTime?: { physicalTime?: string }; rootMeanSquareOfSuccessiveDifferencesMilliseconds?: number };
   dailyHeartRateVariability?: {
     date: ApiDate;
     averageHeartRateVariabilityMilliseconds?: number;

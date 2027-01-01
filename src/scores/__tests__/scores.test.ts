@@ -4,6 +4,8 @@ import { baselineOf } from '@/lib/stats';
 
 import { bandNights, computeBioAge, paceOfAging } from '../age';
 import { computeRecovery } from '../recovery';
+import { nightLevel } from '../night';
+import { isLateNap, napCredit, napsBetween, nightPieces, pickNight } from '../naps';
 import { temperatureShift } from '../temperature';
 import { fallAsleepMinutes, sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
 import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from '../strain';
@@ -127,6 +129,47 @@ describe('recovery', () => {
   });
 });
 
+describe('the night’s own levels', () => {
+  const t0 = new Date('2027-01-01T01:00').getTime() / 1000;
+  const iso = (min: number) => new Date((t0 + min * 60) * 1000).toISOString();
+  const night = (light: number, deep: number, rem: number) => {
+    const stages = [['LIGHT', 0, light], ['DEEP', light, light + deep], ['REM', light + deep, light + deep + rem]].map(([type, a, b]) => ({ type: type as 'LIGHT', start: iso(a as number), end: iso(b as number) }));
+    const value = (m: number) => (m < light ? 70 : m < light + deep ? 55 : 25);
+    return { stages, samples: Array.from({ length: (light + deep + rem) / 5 }, (_, i) => ({ ts: t0 + i * 300 + 150, value: value(i * 5) })) };
+  };
+
+  it('does not change because there was more REM sleep', () => {
+    const a = night(200, 90, 40);
+    const b = night(200, 90, 140);
+    expect(nightLevel(a.samples, a.stages, 3, true)).toBe(nightLevel(b.samples, b.stages, 3, true));
+  });
+
+  it('stays empty without deep sleep, and ignores a wild reading', () => {
+    const none = night(200, 0, 60);
+    expect(nightLevel(none.samples, none.stages, 3, true)).toBeNull();
+    const a = night(200, 90, 40);
+    const wild = a.samples.map((s, i) => (i === 3 ? { ...s, value: 400 } : s));
+    expect(nightLevel(wild, a.stages, 3, true)).toBe(nightLevel(a.samples, a.stages, 3, true));
+  });
+});
+
+describe('recovery in the first weeks', () => {
+  it('does not swing to an extreme because four nights happened to be alike', () => {
+    const alike = { hrv: [55, 56, 55, 56], rhr: [60, 60, 61, 60], resp: [13, 13, 13, 13.1] };
+    const night = { hrv: 51, rhr: 62, resp: 13.3, tempDev: null, sleepPerf: 85 };
+    const score = computeRecovery(night, alike).score!;
+    expect(score).toBeGreaterThan(38);
+    expect(score).toBeLessThan(60);
+  });
+
+  it('trusts the user’s own spread once there is enough of it', () => {
+    const steady = Array.from({ length: 30 }, (_, i) => 55 + (i % 2));
+    const few = computeRecovery({ hrv: 48, rhr: null, resp: null, tempDev: null, sleepPerf: null }, { hrv: steady.slice(0, 4), rhr: [], resp: [] }).score!;
+    const many = computeRecovery({ hrv: 48, rhr: null, resp: null, tempDev: null, sleepPerf: null }, { hrv: steady, rhr: [], resp: [] }).score!;
+    expect(many).toBeLessThan(few);
+  });
+});
+
 describe('bio age', () => {
   const empty = {
     age: 30,
@@ -153,6 +196,13 @@ describe('bio age', () => {
     const r = computeBioAge({ ...empty, vo2max: 53.35 });
     expect(r.factors[0].years).toBe(-4.5);
     expect(r.bioAge).toBe(25.5);
+  });
+
+  it('accepts hard exercise instead of moderate, and the other way round', () => {
+    const years = (moderateMinPerWeek: number, vigorousMinPerWeek: number) => computeBioAge({ ...empty, moderateMinPerWeek, vigorousMinPerWeek }).factors.map((f) => f.years);
+    expect(Math.max(...years(0, 80))).toBeLessThanOrEqual(0);
+    expect(Math.max(...years(160, 0))).toBeLessThanOrEqual(0);
+    expect(years(0, 0)).toEqual([1, 1]);
   });
 
   it('clamps the total offset to ±10 years', () => {
@@ -219,12 +269,45 @@ describe('first week with the band', () => {
   });
 });
 
+describe('naps', () => {
+  const s = (id: string, start: string, end: string, asleep: number, is_main = 0) => ({ id, start: new Date(`2027-01-${start}`).toISOString(), end: new Date(`2027-01-${end}`).toISOString(), minutes_asleep: asleep, is_main });
+  const night = s('n', '01T01:40', '01T06:00', 240, 1);
+
+  it('adds sleep after a short wake-up to the night, piece by piece', () => {
+    const back = s('b', '01T07:00', '01T08:00', 55);
+    const again = s('c', '01T09:10', '01T09:40', 25);
+    const nap = s('d', '01T14:00', '01T15:00', 50);
+    expect(nightPieces(night, [nap, again, back, night]).map((p) => p.id)).toEqual(['n', 'b', 'c']);
+  });
+
+  it('adds up several naps, ignores a second record of the same one, and stays between the nights', () => {
+    const list = [s('a', '01T13:00', '01T13:30', 25), s('b', '01T17:00', '01T18:00', 50), s('b2', '01T17:05', '01T17:50', 40), night];
+    const naps = napsBetween(list, new Date(night.end).getTime(), new Date('2027-01-02T00:30').getTime());
+    expect(naps.map((n) => n.id)).toEqual(['a', 'b']);
+  });
+
+  it('counts 90 minutes a day in full and half of the rest', () => {
+    expect([0, 25, 90, 180].map(napCredit)).toEqual([0, 25, 90, 135]);
+  });
+
+  it('never takes a nap for the night', () => {
+    expect(pickNight([s('a', '01T14:00', '01T15:30', 80, 1)])).toBeNull();
+    expect(pickNight([s('a', '01T14:00', '01T15:30', 80, 1), night])?.id).toBe('n');
+    expect(pickNight([s('a', '01T09:00', '01T14:00', 280)])?.id).toBe('a');
+  });
+
+  it('knows a nap that ends close to bedtime, across midnight', () => {
+    expect(isLateNap(18 * 60, 30)).toBe(true);
+    expect(isLateNap(15 * 60, 30)).toBe(false);
+  });
+});
+
 describe('time to fall asleep', () => {
-  const start = '2027-01-01T01:49:00.000Z';
+  const start = '2027-01-01T01:40:00.000Z';
   const stage = (type: 'AWAKE' | 'LIGHT', from: string, to: string) => ({ type, start: `2027-01-01T${from}:00.000Z`, end: `2027-01-01T${to}:00.000Z` });
 
   it('measures the opening awake block when Google reports 0', () => {
-    expect(fallAsleepMinutes(start, [stage('LIGHT', '01:55', '02:10'), stage('AWAKE', '01:49', '01:55')], 0)).toBe(6);
+    expect(fallAsleepMinutes(start, [stage('LIGHT', '01:46', '02:10'), stage('AWAKE', '01:40', '01:46')], 0)).toBe(6);
   });
 
   it('keeps a real reported value and copes without stages', () => {

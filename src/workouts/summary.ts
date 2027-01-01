@@ -46,7 +46,8 @@ export function workoutStrain(
   return {
     strain: strainFromTrimp(trimp),
     avgHr: Math.round(bpms.reduce((a, b) => a + b, 0) / bpms.length),
-    peakHr: Math.round(Math.max(...bpms)),
+    // The highest two-second reading, unless it stands so far above its minute that it must be a slip.
+    peakHr: Math.round(Math.max(...inside.map((m) => (m.bpm_max != null && m.bpm_max <= m.bpm + 25 ? m.bpm_max : m.bpm)))),
     hardMin: zoneMinutes[3] + zoneMinutes[4],
     coverage,
     complete: coverage >= MIN_COVERAGE && Math.max(...inside.map((m) => m.ts)) >= to - 6 * 60,

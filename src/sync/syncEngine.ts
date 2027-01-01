@@ -7,21 +7,25 @@ import {
   type PairedDevice,
   type RollupPoint,
   rollUp,
+  GOOGLE,
   WEARABLES,
 } from '@/api/googleHealth';
 import {
+  getHrMinutes,
+  getMainSleep,
   insertHrMinutes,
   kvGet,
   kvSet,
   latestHrTs,
   pruneHrMinutes,
   upsertDaily,
-  upsertSleep,
+  replaceSleep,
   replaceWorkouts,
 } from '@/db/repo';
-import type { DailyField, SleepStage, WorkoutRow } from '@/db/types';
-import { addDays, daysBetween, fromApiDate, isoDate, today } from '@/lib/date';
+import type { DailyField, SleepRow, SleepStage, WorkoutRow } from '@/db/types';
+import { addDays, daysBetween, fromApiDate, isoDate, parseIsoDate, today } from '@/lib/date';
 import { recomputeScores, RULES } from '@/scores/compute';
+import { nightLevel } from '@/scores/night';
 import { loadProfile } from '@/store/settings';
 import { mergeWorkouts } from '@/workouts/merge';
 
@@ -219,14 +223,40 @@ export function mapSleep(p: DataPoint) {
 async function syncSleep(start: string, endExcl: string, errors: string[]) {
   try {
     const filter = `sleep.interval.civil_end_time >= "${start}" AND sleep.interval.civil_end_time < "${endExcl}"`;
-    const points = await listDataPoints('sleep', filter, { reconcile: true, family: WEARABLES, pageSize: 25 });
-    for (const p of points) {
-      const row = mapSleep(p);
-      if (row) upsertSleep(row);
-    }
+    // Naps the band missed can be logged by hand, so those count too.
+    const points = await listDataPoints('sleep', filter, { reconcile: true, family: GOOGLE, pageSize: 25 });
+    replaceSleep(start, endExcl, points.map(mapSleep).filter((r): r is SleepRow => r != null));
   } catch (e) {
     if (e instanceof AuthRequiredError) throw e;
     errors.push(`sleep: ${(e as Error).message}`);
+  }
+}
+
+/** Works out each night's own heart rate and HRV from the band's readings, once its sleep and heart rate are in. */
+async function syncNights(from: string, to: string, errors: string[]) {
+  try {
+    const start = new Date(parseIsoDate(addDays(from, -1)).getTime()).toISOString();
+    const readings = (await listDataPoints('heart-rate-variability', `heart_rate_variability.sample_time.physical_time >= "${start}"`, { pageSize: 1000 }))
+      .map((p) => ({
+        // Each reading covers five minutes, so its middle decides the sleep stage.
+        ts: new Date(p.heartRateVariability?.sampleTime?.physicalTime ?? NaN).getTime() / 1000 + 150,
+        value: num(p.heartRateVariability?.rootMeanSquareOfSuccessiveDifferencesMilliseconds) ?? 0,
+      }))
+      .filter((r) => isFinite(r.ts));
+    for (let date = from; date <= to; date = addDays(date, 1)) {
+      const night = getMainSleep(date);
+      if (!night?.stages_json) continue;
+      const stages = JSON.parse(night.stages_json) as SleepStage[];
+      const a = new Date(night.start).getTime() / 1000;
+      const b = new Date(night.end).getTime() / 1000;
+      const night_hrv = nightLevel(readings.filter((r) => r.ts >= a && r.ts < b), stages, 3, true);
+      const night_hr = nightLevel(getHrMinutes(a, b).map((m) => ({ ts: m.ts, value: m.bpm })), stages, 15);
+      // Minutes are only kept for two weeks, so a level worked out in time is never wiped.
+      upsertDaily(date, { ...(night_hrv != null ? { night_hrv } : {}), ...(night_hr != null ? { night_hr } : {}) });
+    }
+  } catch (e) {
+    if (e instanceof AuthRequiredError) throw e;
+    errors.push(`heart-rate-variability: ${(e as Error).message}`);
   }
 }
 
@@ -378,10 +408,13 @@ async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
     syncDevice(errors),
   ]);
 
+  const changed = kvGet<number>('scores:rules', 1) !== RULES;
+  const redo = changed ? addDays(to, -(BACKFILL_DAYS - 1)) : from;
+  await syncNights(redo, to, errors);
+
   const profile = loadProfile();
   if (profile) {
-    const changed = kvGet<number>('scores:rules', 1) !== RULES;
-    recomputeScores(changed ? addDays(to, -(BACKFILL_DAYS - 1)) : from, to, profile);
+    recomputeScores(redo, to, profile);
     kvSet('scores:rules', RULES);
   }
 

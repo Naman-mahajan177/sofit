@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { SleepStageType } from '@/db/types';
+import type { SleepRow, SleepStageType } from '@/db/types';
 import { formatClock, formatDuration, minutesOfDay } from '@/lib/date';
 import { workoutName } from '@/workouts/summary';
 
@@ -77,7 +77,7 @@ function runs(moments: Moment[], pick: (m: Moment) => string | null): { key: str
 }
 
 /** The day as hills: height is heart rate, the valley is sleep, and the peaks are workouts. Yesterday stands behind in the haze. */
-export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<typeof dayLine>; workouts: Workout[]; asleepMin: number | null; live: boolean }) {
+export function Ridge({ line, workouts, sleeps, live }: { line: ReturnType<typeof dayLine>; workouts: Workout[]; sleeps: SleepRow[]; live: boolean }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [at, setAt] = useState<number | null>(null);
   const height = width < 700 ? 210 : 290;
@@ -113,7 +113,7 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
     return { x, y, points, end, front: curve(points) + close, guess, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
   }, [moments, width, height, live]);
 
-  const asleep = runs(moments, (m) => (m.stage ? 'sleep' : null)).filter((r) => r.b - r.a > 4);
+  const asleep = runs(moments, (m) => (m.stage ? 'sleep' : null)).filter((r) => r.b - r.a > 2);
   const sessions = runs(moments, (m) => m.workout);
   const point = at == null ? null : moments[at];
   const every = width < 700 ? 6 : 3;
@@ -184,9 +184,15 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
           {asleep.map((r) => {
             const mid = shape.points[Math.round((r.a + r.b) / 2)];
             const lowest = Math.min(...shape.points.slice(r.a, r.b + 1).map((p) => p[1]));
-            return shape.x(r.b) - shape.x(r.a) > 130 && at == null ? (
+            const from = moments[r.a].ts * 1000;
+            const to = moments[r.b].ts * 1000 + 300_000;
+            const known = sleeps.find((s) => new Date(s.start).getTime() < to && new Date(s.start).getTime() >= from - 300_000);
+            const nap = to - from < 3 * 3_600_000;
+            // A nap is narrow, so its name stays only where no workout is named beside it.
+            const room = nap ? !labels.some((l) => Math.abs(l.x - mid[0]) < 130) && mid[0] > 50 && mid[0] < width - 50 : shape.x(r.b) - shape.x(r.a) > 130;
+            return room && at == null ? (
               <text key={r.a} x={mid[0]} y={lowest - 16} textAnchor="middle" className="ridge-label">
-                Asleep {formatDuration(asleepMin && r.b - r.a > 24 ? asleepMin : (r.b - r.a + 1) * 5)}
+                {nap ? 'Nap' : 'Asleep'} {formatDuration(known?.minutes_asleep ?? (r.b - r.a + 1) * 5)}
               </text>
             ) : null;
           })}

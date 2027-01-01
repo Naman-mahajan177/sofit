@@ -4,7 +4,7 @@ import { parseIsoDate, today } from '@/lib/date';
 import { baselineOf, mean, present } from '@/lib/stats';
 
 import { useRead } from './data';
-import { type MetricKey, METRICS, series, show, TOTALS } from './metrics';
+import { type MetricKey, METRICS, noiseOf, series, show, TOTALS } from './metrics';
 import { curve, useWidth } from './Ridge';
 
 const RANGES = [7, 30, 90] as const;
@@ -138,14 +138,15 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
   const [ref, width] = useWidth<HTMLDivElement>();
   const [at, setAt] = useState<number | null>(null);
   const m = METRICS[metric];
+  const noise = noiseOf(metric, avg);
   const height = width < 600 ? 280 : 400;
   const pad = { l: 8, r: 54, t: 26, b: 34 };
   const have = points.map((p, i) => ({ i, v: p.value })).filter((p): p is { i: number; v: number } => p.v != null);
   const zero = TOTALS.includes(metric);
-  let lo = zero ? 0 : Math.min(...have.map((p) => p.v), avg != null ? avg - m.noise * 1.5 : Infinity);
-  let hi = Math.max(...have.map((p) => p.v), avg != null ? avg + m.noise * 1.5 : -Infinity);
+  let lo = zero ? 0 : Math.min(...have.map((p) => p.v), avg != null ? avg - noise * 1.5 : Infinity);
+  let hi = Math.max(...have.map((p) => p.v), avg != null ? avg + noise * 1.5 : -Infinity);
   // A range narrower than ordinary movement would make small wobbles look dramatic.
-  const least = m.noise * 2;
+  const least = noise * 2;
   if (!zero && hi - lo < least) [lo, hi] = [(lo + hi - least) / 2, (lo + hi + least) / 2];
   if (hi - lo < 1e-6) hi = lo + 1;
   const span = hi - lo;
@@ -207,7 +208,7 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
               </text>
             </g>
           ))}
-          {!zero && avg != null && m.noise > 0 && <rect x={pad.l} width={width - pad.l - pad.r} y={y(Math.min(hi, avg + m.noise))} height={y(Math.max(lo, avg - m.noise)) - y(Math.min(hi, avg + m.noise))} rx="4" className="chart-band" />}
+          {!zero && avg != null && noise > 0 && <rect x={pad.l} width={width - pad.l - pad.r} y={y(Math.min(hi, avg + noise))} height={y(Math.max(lo, avg - noise)) - y(Math.min(hi, avg + noise))} rx="4" className="chart-band" />}
           {zero ? (
             have.map((p) => {
               const top = y(p.v);

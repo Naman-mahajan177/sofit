@@ -8,7 +8,8 @@ export function story(d: Day, hour: number, ratedOrPast: boolean): { title: stri
   const perf = score?.sleep_perf ?? null;
   const strain = score?.strain ?? null;
   const recovery = ratedOrPast ? (score?.recovery ?? null) : null;
-  const slept = sleep ? `${formatDuration(sleep.minutes_asleep)} asleep of the ${formatDuration(score?.sleep_need)} you needed` : null;
+  const nap = d.naps.minutes ? `, plus ${d.naps.list.length > 1 ? `${d.naps.list.length} naps of ${formatDuration(d.naps.minutes)} in all` : `a ${formatDuration(d.naps.minutes)} nap`}` : '';
+  const slept = sleep ? `${formatDuration(d.asleep)} asleep of the ${formatDuration(score?.sleep_need)} you needed${nap}` : null;
 
   if (d.date !== today()) {
     const weekday = parseIsoDate(d.date).toLocaleDateString(undefined, { weekday: 'long' });

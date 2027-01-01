@@ -1,8 +1,11 @@
 import type { PairedDevice } from '@/api/googleHealth';
 import type { DailyRow } from '@/db/types';
-import { mean, round, stdDev } from '@/lib/stats';
+import { baselineOf, round, stdDev } from '@/lib/stats';
 import { temperatureShift } from '@/scores/temperature';
 import type { AlertSettings } from '@/store/settings';
+
+/** Nights before anything is called unusual. */
+const MIN_NIGHTS = 7;
 
 export type Alert = { key: string; kind: string; title: string; body: string };
 
@@ -22,7 +25,9 @@ export function evaluateRules(
 
   if (latest) {
     const d = latest.date;
-    const rhrBase = mean(history.map((h) => h.rhr));
+    const usual = (values: (number | null)[]) => baselineOf(values, MIN_NIGHTS)?.avg ?? null;
+    // The night before is judged too, so it can't be part of what it is judged against.
+    const rhrBase = usual(history.slice(0, -1).map((h) => h.rhr));
     const prev = days[days.length - 2];
     if (
       rhrBase != null &&
@@ -40,8 +45,9 @@ export function evaluateRules(
     }
 
     const hrvHist = history.map((h) => h.hrv);
-    const hrvMean = mean(hrvHist);
-    const hrvSd = stdDev(hrvHist);
+    const hrvMean = usual(hrvHist);
+    // Anyone's HRV moves by a tenth from night to night.
+    const hrvSd = hrvMean == null ? null : Math.max(stdDev(hrvHist) ?? 0, hrvMean * 0.1);
     if (hrvMean != null && hrvSd != null && latest.hrv != null && latest.hrv < hrvMean - s.hrvDropSd * hrvSd) {
       alerts.push({
         key: `hrv:${d}`,
@@ -60,7 +66,7 @@ export function evaluateRules(
       });
     }
 
-    const respBase = mean(history.map((h) => h.resp));
+    const respBase = usual(history.map((h) => h.resp));
     if (respBase != null && latest.resp != null && latest.resp >= respBase + s.respRise) {
       alerts.push({
         key: `resp:${d}`,

@@ -39,14 +39,49 @@ def swipe(down=True):
     y = ('1800', '900') if down else ('900', '1800')
     adb('shell', 'input', 'swipe', '500', y[0], '500', y[1], '400'); time.sleep(1.5)
 
-def scroll_to(text, down=True):
-    for _ in range(10):
-        for n in nodes():
-            if re.search(text, n.get('text') or '', re.I):
-                swipe(down) if int(re.findall(r'\d+', n.get('bounds'))[3]) > 2000 else None
-                return find(text)
-        swipe(down)
+def box(n):
+    return list(map(int, re.findall(r'-?\d+', n.get('bounds'))))
+
+def matching(text):
+    both = [n for n in nodes() if re.search(text, n.get('text') or '', re.I) or re.search(text, n.get('content-desc') or '', re.I)]
+    # A button beats a sentence that happens to hold the same words.
+    return sorted(both, key=lambda n: 'Button' not in (n.get('class') or ''))
+
+def reach(text):
+    """Scrolls until the text sits clear of the top edge and of the menu at the bottom, and has stopped moving.
+    Android also lists what is off screen, with its bottom above its top, so being listed is not being visible."""
+    for _ in range(30):
+        found = matching(text)
+        if not found:
+            swipe(); continue
+        x1, y1, x2, y2 = box(found[0])
+        if y2 - y1 >= 20 and y1 >= 220 and y2 <= 2060:
+            again = matching(text)
+            if again and box(again[0]) == [x1, y1, x2, y2]:
+                return again[0]
+            continue
+        # What is above comes back with a negative bottom, what is below with a top past the screen.
+        up = y2 < 220 or (y1 < 220 and y2 <= 2060)
+        adb('shell', 'input', 'swipe', '500', '900' if up else '1500', '500', '1500' if up else '900', '700'); time.sleep(1.2)
     return find(text, tries=1)
+
+def scroll_to(text):
+    return reach(text)
+
+def press(text, then):
+    """Taps something and waits for what it should bring up. A tap can land while the page is still settling."""
+    for _ in range(3):
+        # The menu at the bottom never scrolls, so it is tapped where it is.
+        dock = [n for n in matching(text) if box(n)[1] > 2060 and box(n)[3] > box(n)[1]] if text in DOCK else []
+        tap(dock[0] if dock else reach(text))
+        for _ in range(8):
+            if matching(then):
+                return matching(then)[0]
+            time.sleep(1)
+    print('ON SCREEN:', [n.get('text') for n in nodes() if n.get('text')])
+    raise SystemExit(f'FAIL: tapping "{text}" did not bring up "{then}"')
+
+DOCK = ('^Day$', '^Trends$', '^Coach$', '^Settings$')
 
 def launch():
     adb('shell', 'monkey', '-p', PKG, '-c', 'android.intent.category.LAUNCHER', '1')
@@ -121,21 +156,21 @@ else:
         raise SystemExit('FAIL: the rating was forgotten')
     print('PASS: what was changed on the page is still there after a restart')
 
-    tap(scroll_to('plan and alarms')); find('Asleep by'); tap(find('Add an alarm')); time.sleep(1); shot('6-a-alarm-edit')
-    tap(find('Save alarm')); find('Weekdays'); shot('6-a-tonight')
+    press('plan and alarms', '^Add an alarm$'); press('^Add an alarm$', '^Save alarm$'); shot('6-a-alarm-edit')
+    press('^Save alarm$', 'Change the .* alarm'); shot('6-a-tonight')
     alarms = adb('shell', 'dumpsys', 'alarm').count(PKG)
     print('alarm entries held by Android:', alarms)
     if not alarms:
         raise SystemExit('FAIL: the alarm was not handed to Android')
     back(); time.sleep(1)
-    if any('Asleep by' in (n.get('text') or '') for n in nodes()):
+    if matching('^Add an alarm$'):
         raise SystemExit('FAIL: back does not close a panel')
-    tap(find('^Trends$')); find('Heart rate variability'); time.sleep(1); shot('6-b-trends')
+    press('^Trends$', 'Use the arrow keys to read each day'); shot('6-b-trends')
     back(); find('^Sleep$'); alive('trends, alarms and the back button')
 
-    tap(find('^Coach$')); tap(find('Why is my recovery')); print('REFUSED KEY:', find('accept your key').get('text')); shot('6-c-coach-key')
+    press('^Coach$', 'Why is my recovery'); print('REFUSED KEY:', press('Why is my recovery', 'accept your key').get('text')); shot('6-c-coach-key')
     adb('shell', 'svc', 'wifi', 'disable'); adb('shell', 'svc', 'data', 'disable'); time.sleep(4)
-    tap(find('Ask again')); print('OFFLINE:', find('reach OpenRouter').get('text')); shot('6-c-coach-offline')
+    print('OFFLINE:', press('Ask again', 'reach OpenRouter').get('text')); shot('6-c-coach-offline')
     adb('shell', 'svc', 'wifi', 'enable'); adb('shell', 'svc', 'data', 'enable')
     field = [n for n in nodes() if n.get('class') == 'android.widget.EditText'][-1]
     tap(field); time.sleep(3); adb('shell', 'input', 'text', 'hello'); time.sleep(1); shot('6-c-keyboard')
@@ -145,14 +180,18 @@ else:
     if shown and low > 1700:
         raise SystemExit('FAIL: the keyboard covers the question box')
     print('PASS: the question box stays above the keyboard')
-    back(); time.sleep(1); back(); time.sleep(1)
+    # The first press may only put the keyboard away.
+    for _ in range(3):
+        if not matching('Close the coach'):
+            break
+        back(); time.sleep(1.5)
 
-    tap(find('^Settings$')); find('^Notifications$'); time.sleep(1); shot('6-d-settings')
-    tap(scroll_to('Send a test message')); find('Check your notifications'); shot('6-d-messages')
+    press('^Settings$', '^Notifications$'); shot('6-d-settings')
+    press('Send a test message', 'Check your notifications'); shot('6-d-messages')
     if 'workout messages work' not in adb('shell', 'dumpsys', 'notification', '--noredact'):
         raise SystemExit('FAIL: test message not delivered')
     print('PASS: test message delivered')
-    tap(scroll_to('^Mistral$')); find('Mistral'); shot('6-d-ai')
+    press('^Mistral$', 'Mistral.*key|key.*Mistral'); shot('6-d-ai')
     back(); time.sleep(2)
     adb('shell', 'cmd', 'uimode', 'night', 'yes'); adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(6)
     launch(); find('Cirrus'); time.sleep(3); shot('6-e-large-text'); alive('every screen')

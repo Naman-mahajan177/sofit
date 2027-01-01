@@ -30,22 +30,33 @@ export function SleepSection({ d, onPlan }: { d: Day; onPlan?: () => void }) {
       </section>
     );
   }
-  const short = (score?.sleep_need ?? 0) - (sleep.minutes_asleep ?? 0);
+  const short = (score?.sleep_need ?? 0) - (d.asleep ?? 0);
+  const later = d.pieces.filter((p) => p.id !== sleep.id);
+  const { naps } = d;
+  const hour = new Date().getHours();
+  // Late enough to be past the morning, early enough to leave eight hours before bed.
+  const napBy = d.wake != null ? Math.floor((((d.wake - d.tonight + 1440) % 1440) - 480 + 1440) % 1440 / 60) : null;
+  const napHelps = isToday && !naps.list.length && short >= 45 && napBy != null && hour >= 11 && hour < napBy && napBy <= 18;
   const total = sleep.minutes_in_period ?? 0;
   const facts: [string, string][] = [
     ['Fell asleep in', d.latency != null ? `${d.latency} min` : 'Not recorded'],
     ['Awake in the night', formatDuration(sleep.minutes_awake)],
     ['Time in bed spent asleep', details.sleep?.efficiency != null ? `${details.sleep.efficiency}%` : 'Not recorded'],
     ['Same hours each night', details.sleep?.consistency != null ? `${details.sleep.consistency}%` : 'Needs 4 nights'],
+    ...later.map((p): [string, string] => [`Part of the night, ${clock(p.start)} to ${clock(p.end)}`, formatDuration(p.minutes_asleep)]),
+    ...naps.list.map((n): [string, string] => [`Nap, ${clock(n.start)} to ${clock(n.end)}`, formatDuration(n.minutes_asleep)]),
   ];
   return (
     <section id="sleep" className="band">
       <div className="band-head">
         <h2>Sleep</h2>
-        <p className="figure">{formatDuration(sleep.minutes_asleep)}</p>
+        <p className="figure">{formatDuration(d.asleep)}</p>
         <p className="lead">
           {short > 5 ? `${formatDuration(short)} less than you needed.` : 'As much as you needed.'}
+          {naps.credit > 0 && ` ${naps.list.length > 1 ? 'Naps take' : 'Your nap takes'} ${formatDuration(naps.credit)} off ${isToday ? 'tonight' : 'the next night'}.`}
           {isToday && d.wake != null && ` To wake at ${formatClock(d.wake)} with enough sleep, be asleep by ${formatClock(d.wake - d.tonight)}.`}
+          {isToday && d.lateNap && ' That nap ended late, so falling asleep may take longer.'}
+          {napHelps && ` A nap of 20 to 30 minutes before ${formatClock(napBy * 60).replace(':00', '')} would help.`}
         </p>
         <dl className="facts">
           {facts.map(([k, v]) => (
@@ -169,7 +180,7 @@ function Nights({ d }: { d: Day }) {
       <figcaption>
         {shown ? (
           <>
-            <b>{parseIsoDate(shown.date).toLocaleDateString(undefined, { weekday: 'long' })}</b>, {clock(shown.start)} to {clock(shown.end)}, {formatDuration(shown.minutes_asleep)} asleep
+            <b>{parseIsoDate(shown.date).toLocaleDateString(undefined, { weekday: 'long' })}</b>, {clock(shown.start)} to {clock(shown.end)}, {formatDuration(d.slept.get(shown.date) ?? shown.minutes_asleep)} asleep
           </>
         ) : have.length < 4 ? (
           `Bedtime to wake-up. ${have.length === 1 ? 'One night' : `${have.length} nights`} so far, and this fills up as you wear the band.`

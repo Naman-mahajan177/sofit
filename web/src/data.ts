@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 
-import { getCheckIn, getDaily, getDailyRange, getHrMinutes, getMainSleep, getNotes, getScore, getScoresRange, getSleepRange, getWorkoutsRange, latestDailyValue } from '@/db/repo';
+import { getCheckIn, getDaily, getDailyRange, getHrMinutes, getNotes, getScore, getScoresRange, getSleepRange, getWorkoutsRange } from '@/db/repo';
 import type { HrMinute, SleepRow, SleepStage, SleepStageType, WorkoutRow } from '@/db/types';
 import { addDays, minutesOfDay, parseIsoDate, today } from '@/lib/date';
 import { baselineOf, mean } from '@/lib/stats';
-import { getAgeSummary, parseDetails, sleepDebtAfter } from '@/scores/compute';
-import { fallAsleepMinutes, sleepNeed } from '@/scores/sleep';
+import { getAgeSummary, needAfter, nightOf, parseDetails, restingFor } from '@/scores/compute';
+import { isLateNap } from '@/scores/naps';
+import { fallAsleepMinutes } from '@/scores/sleep';
 import { effectiveMaxHr } from '@/scores/strain';
 import { type Profile, useAppStore } from '@/store/settings';
 import { getLastSync, getStoredDevice } from '@/sync/syncEngine';
@@ -25,7 +26,7 @@ export function workoutsOn(from: string, to: string, profile: Profile) {
   const notes = getNotes();
   return getWorkoutsRange(from, to).map((w: WorkoutRow) => {
     const minutes = getHrMinutes(ms(w.start) / 1000 - 60, ms(w.end) / 1000);
-    const restingHr = getDaily(w.date)?.rhr ?? latestDailyValue('rhr', w.date)?.value ?? 60;
+    const restingHr = restingFor(w.date);
     return {
       w,
       minutes,
@@ -84,26 +85,34 @@ export function readDay(date: string, profile: Profile) {
   const score = getScore(date);
   const details = parseDetails(score?.details_json);
   const day = getDaily(date);
-  const sleep = getMainSleep(date);
+  const night = nightOf(date);
+  const sleep = night?.main ?? null;
   const stages = stagesOf(sleep);
   const history = getDailyRange(addDays(date, -30), addDays(date, -1));
   const nights = getSleepRange(addDays(date, -13), date);
-  const debt = sleepDebtAfter(date, profile);
+  const { need: tonight, debt, naps } = needAfter(date, profile);
   const wake = mean(nights.slice(-5).map((n) => minutesOfDay(n.end)));
-  const naps = getSleepRange(date, date, false).filter((s) => !s.is_main);
+  const lastNap = naps.list.at(-1);
   return {
     date,
     score,
     details,
     day,
     sleep,
+    /** Minutes asleep in the night, with any part after a short wake-up. */
+    asleep: night?.asleep ?? null,
+    pieces: night?.pieces ?? [],
     stages,
+    /** Naps since that night. They come off tonight. */
     naps,
+    lateNap: lastNap != null && wake != null && isLateNap(minutesOfDay(lastNap.end), wake - tonight),
     nights,
+    /** Minutes asleep per night, broken nights added up. */
+    slept: new Map(nights.map((n) => [n.date, nightOf(n.date)?.asleep ?? null])),
     debt,
     wake,
-    /** Tonight's need with today's strain so far. */
-    tonight: sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: score?.strain ?? null, debtMin: debt }),
+    /** Tonight's need with today's strain and naps so far. */
+    tonight,
     latency: sleep ? fallAsleepMinutes(sleep.start, stages, sleep.latency) : null,
     usualSteps: baselineOf(history.map((h) => h.steps)),
     workouts: workoutsOn(date, date, profile),
