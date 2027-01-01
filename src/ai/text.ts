@@ -7,6 +7,8 @@ export function cleanAiText(text: string): string {
     .replace(/(\d)\s*[–—]\s*(\d)/g, '$1-$2')
     .replace(/^(\s*)[–—]\s+/gm, '$1- ')
     .replace(/[ \t]*[—–][ \t]*/g, ', ')
+    .replace(/[ \t]*(?:→|->|=>)[ \t]*/g, ' to ')
+    .replace(/[ \t]+\|[ \t]+/g, ', ')
     .replace(/,\s*([.,;:!?)])/g, '$1')
     .replace(/,\s*$/gm, '');
 }

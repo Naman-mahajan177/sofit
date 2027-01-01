@@ -353,6 +353,9 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
   const nightsSoFar = d.details.recovery?.baselineDays ?? 0;
   const whenReady = !isToday ? 'No score' : nightsSoFar >= MIN_BASELINE ? 'Not yet' : `From ${friendlyDate(addDays(date, MIN_BASELINE - nightsSoFar))}`;
 
+  /** Until there are enough earlier nights, the recovery arc counts them instead of looking empty. */
+  const learning = isToday && !scored && nightsSoFar < MIN_BASELINE ? { done: Math.min(MIN_BASELINE, nightsSoFar + (d.day?.hrv != null ? 1 : 0)), of: MIN_BASELINE } : null;
+
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, dialog, [role=slider]') || e.metaKey || e.ctrlKey) return;
@@ -402,6 +405,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
             <div className="hero-words">
               <h1>{words.title}</h1>
               <p>{words.detail}</p>
+              {scored && !asked && <Feel onRate={(n) => (saveCheckIn(date, n), bump())} />}
               <p className="status">
                 {sample ? (
                   <>
@@ -418,12 +422,12 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
               </p>
             </div>
             <div className="gauge">
-              <Mark values={[(recovery ?? 0) / 100, (d.score?.sleep_perf ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
+              <Mark learning={learning} values={[(recovery ?? 0) / 100, (d.score?.sleep_perf ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
               <p className="pulse">{isToday && line.latest ? <><b>{Math.round(line.latest.bpm)}</b>bpm{now - line.latest.ts * 1000 < 120_000 ? ' now' : `, ${relativeTime(line.latest.ts * 1000)}`}</> : peak ? <><b>{Math.round(peak)}</b>bpm peak</> : null}</p>
               <dl>
                 <div className="g-recovery">
                   <dt>Recovery</dt>
-                  <dd className={recovery == null ? 'text' : ''}>{recovery != null ? <>{recovery}<small>%</small></> : scored ? <Feel onRate={(n) => (saveCheckIn(date, n), bump())} /> : whenReady}</dd>
+                  <dd className={recovery == null ? 'text' : ''}>{recovery != null ? <>{recovery}<small>%</small></> : scored ? 'Rate first' : learning ? <>{learning.done} of {learning.of} nights<small>first score {friendlyDate(addDays(date, MIN_BASELINE - nightsSoFar))}</small></> : whenReady}</dd>
                 </div>
                 <div className="g-sleep">
                   <dt>Sleep</dt>
@@ -473,14 +477,17 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
 /** Asked before the score is shown, so the number can't sway the answer. */
 function Feel({ onRate }: { onRate: (n: number) => void }) {
   return (
-    <span className="feel" role="group" aria-label="How recovered do you feel, from 1 wrecked to 5 great? Your score shows after you answer.">
-      <span>How do you feel?</span>
-      {[1, 2, 3, 4, 5].map((n) => (
-        <button key={n} onClick={() => onRate(n)} aria-label={`${n} of 5${n === 1 ? ', wrecked' : n === 5 ? ', great' : ''}`}>
-          {n}
-        </button>
-      ))}
-    </span>
+    <div className="feel" role="group" aria-label="How recovered do you feel, from 1 wrecked to 5 great? Your score shows after you answer.">
+      <b>How recovered do you feel?</b>
+      <div>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button key={n} onClick={() => onRate(n)} aria-label={`${n} of 5${n === 1 ? ', wrecked' : n === 5 ? ', great' : ''}`}>
+            {n}
+          </button>
+        ))}
+      </div>
+      <small>1 is wrecked, 5 is great. Your recovery score shows once you’ve answered.</small>
+    </div>
   );
 }
 

@@ -93,7 +93,7 @@ export async function token(params: Record<string, string>): Promise<{ status: n
 export const fromOurPage = (req: Request) => req.headers.get('x-cirrus') === '1' && ['same-origin', null].includes(req.headers.get('sec-fetch-site'));
 
 /** Starts Google's sign-in page. The cookie proves that whoever comes back is whoever left. */
-export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'password'>): { url: string; cookie: string } {
+export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'password'>, email?: string): { url: string; cookie: string } {
   const state = random();
   const verifier = random();
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -108,7 +108,8 @@ export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'passwo
     // Both are needed for Google to hand out a token that renews itself.
     access_type: 'offline',
     prompt: 'consent',
-    ...(config().allowed.length === 1 ? { login_hint: config().allowed[0] } : {}),
+    // Only when the visitor typed it. Filling it in for everyone would tell strangers whose account this is.
+    ...(email ? { login_hint: email } : {}),
   }).toString();
   return { url: url.toString(), cookie: pendingCookie({ state, verifier, at: Date.now(), ...extra }) };
 }

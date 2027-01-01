@@ -4,6 +4,7 @@ import { baselineOf } from '@/lib/stats';
 
 import { bandNights, computeBioAge, paceOfAging } from '../age';
 import { computeRecovery } from '../recovery';
+import { temperatureShift } from '../temperature';
 import { fallAsleepMinutes, sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
 import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from '../strain';
 
@@ -96,9 +97,20 @@ describe('recovery', () => {
     expect(computeRecovery({ ...onBaseline, rhr: 68 }, baseline).score!).toBeLessThan(base);
   });
 
-  it('penalises a skin temperature swing', () => {
+  it('counts a warmer night only when the heart or breathing is up too, and never a cold one', () => {
     const base = computeRecovery(onBaseline, baseline).score!;
-    expect(computeRecovery({ ...onBaseline, tempDev: 1.2 }, baseline).score!).toBeLessThan(base);
+    expect(computeRecovery({ ...onBaseline, tempDev: 1.2 }, baseline).score).toBe(base);
+    expect(computeRecovery({ ...onBaseline, tempDev: -2 }, baseline).score).toBe(base);
+    const racing = { ...onBaseline, rhr: 66 };
+    expect(computeRecovery({ ...racing, tempDev: 1.2 }, baseline).score!).toBeLessThan(computeRecovery(racing, baseline).score!);
+    expect(computeRecovery({ ...racing, tempDev: -2 }, baseline).score).toBe(computeRecovery(racing, baseline).score);
+  });
+
+  it('gets used to a colder or warmer place within a few nights', () => {
+    expect(temperatureShift(34, [34.1, 33.9])).toBeNull();
+    const pune = [34, 34.1, 33.9, 34, 34.1, 34, 33.9];
+    expect(temperatureShift(33, pune)).toBeCloseTo(-1);
+    expect(temperatureShift(33, [...pune, 33, 33.1, 32.9, 33])).toBeCloseTo(0, 0);
   });
 
   it('waits for four nights of HRV before scoring', () => {

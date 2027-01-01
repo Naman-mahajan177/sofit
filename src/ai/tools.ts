@@ -1,19 +1,21 @@
 import {
   getDailyRange,
   getHrMinutes,
+  getNotes,
   getRecentAlerts,
   getScoresRange,
   getSleepRange,
   getWorkoutsRange,
 } from '@/db/repo';
-import type { SleepStage } from '@/db/types';
-import { addDays, ageFrom, daysBetween, parseIsoDate, today } from '@/lib/date';
+import type { SleepRow, SleepStage } from '@/db/types';
+import { addDays, ageFrom, daysBetween, formatClock, minutesOfDay, parseIsoDate, today } from '@/lib/date';
 import { round } from '@/lib/stats';
 import { AGE_MIN_NIGHTS } from '@/scores/age';
 import { getAgeSummary, parseDetails } from '@/scores/compute';
 import { fallAsleepMinutes } from '@/scores/sleep';
 import type { Profile } from '@/store/settings';
 import { getStoredDevice } from '@/sync/syncEngine';
+import { durationMin, sessionLoad } from '@/workouts/summary';
 
 import type { ToolDefinition } from './types';
 
@@ -87,6 +89,12 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
+const clock = (t: string | number) => formatClock(minutesOfDay(t));
+const share = (s: SleepRow) => {
+  const of = (m: number | null) => (m != null && s.minutes_in_period ? Math.round((m / s.minutes_in_period) * 100) : null);
+  return { deep: of(s.deep), light: of(s.light), rem: of(s.rem), awake: of(s.awake) };
+};
+
 function clampRange(args: Record<string, unknown>, maxDays: number): [string, string] {
   const to = typeof args.to === 'string' ? args.to : today();
   let from = typeof args.from === 'string' ? args.from : addDays(to, -6);
@@ -113,8 +121,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
           hrv_ms: round(d.hrv, 1),
           spo2_pct: round(d.spo2, 1),
           breathing_rate: round(d.resp, 1),
-          skin_temp_dev_c:
-            d.temp_nightly != null && d.temp_baseline != null ? round(d.temp_nightly - d.temp_baseline, 2) : null,
+          skin_temp_vs_last_7_nights_c: round(details.recovery?.tempDev, 1),
           vo2max: round(d.vo2max, 1),
           // Today's totals are still counting up.
           day_complete: d.date < today(),
@@ -130,8 +137,8 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
       return getSleepRange(from, to, false).map((s) => ({
         date: s.date,
         main: !!s.is_main,
-        bedtime: new Date(s.start).toLocaleTimeString(),
-        wake: new Date(s.end).toLocaleTimeString(),
+        bedtime: clock(s.start),
+        wake: clock(s.end),
         asleep_min: s.minutes_asleep,
         awake_min: s.minutes_awake,
         in_bed_min: s.minutes_in_period,
@@ -139,10 +146,12 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
         deep_min: s.deep,
         light_min: s.light,
         rem_min: s.rem,
+        // The same shares the app shows, of the whole time in bed.
+        share_of_night_pct: share(s),
         stages: includeStages && s.stages_json
           ? (JSON.parse(s.stages_json) as SleepStage[]).map((st) => ({
               type: st.type,
-              start: new Date(st.start).toLocaleTimeString(),
+              start: clock(st.start),
               minutes: Math.round((new Date(st.end).getTime() - new Date(st.start).getTime()) / 60000),
             }))
           : undefined,
@@ -150,11 +159,16 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
     }
     case 'get_workouts': {
       const [from, to] = clampRange(args, 120);
+      const notes = new Map(getNotes(1000).map((n) => [n.start, n]));
       return getWorkoutsRange(from, to).map((w) => ({
         date: w.date,
         type: w.name ?? w.type,
-        start: new Date(w.start).toLocaleString(),
-        minutes: w.duration_s != null ? Math.round(w.duration_s / 60) : null,
+        start: clock(w.start),
+        minutes: durationMin(w),
+        workout_strain: notes.get(w.start)?.strain ?? null,
+        // How hard it felt, 1 to 10, and that times the minutes. Strain itself only counts heart rate.
+        effort_user_rated: notes.get(w.start)?.effort ?? null,
+        effort_load: notes.get(w.start)?.effort ? sessionLoad(notes.get(w.start)!.effort!, w) : null,
         calories: round(w.calories),
         avg_hr: w.avg_hr,
         azm: w.azm,
@@ -195,7 +209,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
       return {
         device: getStoredDevice(),
         alerts: getRecentAlerts(15).map((a) => ({
-          when: new Date(a.ts).toLocaleString(),
+          when: `${new Date(a.ts).toLocaleDateString(undefined, { weekday: 'long' })} ${clock(a.ts)}`,
           title: a.title,
           body: a.body,
         })),

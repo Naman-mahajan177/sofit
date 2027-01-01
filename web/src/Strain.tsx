@@ -4,7 +4,7 @@ import { saveNote } from '@/db/repo';
 import { addDays, formatDuration, parseIsoDate } from '@/lib/date';
 import { useAppStore } from '@/store/settings';
 import { isStrength, isWalk } from '@/workouts/merge';
-import { sessionLoad, workoutName } from '@/workouts/summary';
+import { durationMin, sessionLoad, workoutName } from '@/workouts/summary';
 
 import type { Day, Workout } from './data';
 import { clock, curve, useWidth } from './Ridge';
@@ -110,7 +110,9 @@ function WorkoutRow({ x }: { x: Workout }) {
       {!isWalk(w) &&
         (effort && !editing ? (
           <p className="effort-done">
-            Effort {effort} of 10, load {sessionLoad(effort, w)} <button onClick={() => setEditing(true)}>Change</button>
+            Effort {effort} of 10, a load of {sessionLoad(effort, w)} over {durationMin(w)} minutes.
+            <button onClick={() => setEditing(true)}>Change</button>
+            <small>Your coach sees this. Strain counts heart rate only.</small>
           </p>
         ) : (
           <fieldset className="effort">

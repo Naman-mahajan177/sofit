@@ -57,6 +57,7 @@ test('asks Google only for reading, with a challenge', () => {
   assert.equal(url.host, 'accounts.google.com');
   assert.equal(url.searchParams.get('redirect_uri'), `${HOST}/api/callback`);
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok(!url.href.includes('example.com'), 'the owner’s address must not reach strangers');
   const scopes = url.searchParams.get('scope').split(' ').filter((s) => s.startsWith('https'));
   assert.ok(scopes.length === 4 && scopes.every((s) => s.endsWith('.readonly')));
 });

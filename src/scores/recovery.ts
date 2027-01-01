@@ -5,7 +5,7 @@ export type RecoveryInput = {
   hrv: number | null;
   rhr: number | null;
   resp: number | null;
-  /** Nightly skin temperature minus personal baseline, °C. */
+  /** Last night's skin temperature against the nights before it, °C. */
   tempDev: number | null;
   sleepPerf: number | null;
 };
@@ -62,9 +62,10 @@ export function computeRecovery(input: RecoveryInput, baseline: RecoveryBaseline
     totalWeight += w;
   }
   let combined = weighted / totalWeight;
-  if (input.tempDev != null && Math.abs(input.tempDev) > 0.5) {
-    combined -= Math.abs(input.tempDev) - 0.5;
-  }
+  // A warm or cold room moves skin temperature as much as an illness does, so it only counts when it is up
+  // and the heart or the breathing is working harder too (both are inverted: below zero is worse).
+  const strained = (rhrZ ?? 0) < -0.5 || (respZ ?? 0) < -0.5;
+  if (strained && input.tempDev != null && input.tempDev > 0.5) combined -= Math.min(1.5, input.tempDev - 0.5);
   // Logistic map: an average day (combined = 0) lands around 62%.
   const score = 100 / (1 + Math.exp(-1.6 * (combined + 0.3)));
   return { score: Math.round(clamp(score, 1, 99)), details };

@@ -2,6 +2,7 @@ import { getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
 import type { DailyRow, ScoreRow } from '@/db/types';
 import { addDays } from '@/lib/date';
 import { type Baseline, baselineOf } from '@/lib/stats';
+import { parseDetails } from '@/scores/compute';
 
 export type MetricKey = 'recovery' | 'strain' | 'asleep' | 'hrv' | 'rhr' | 'resp' | 'spo2' | 'temp' | 'vo2max' | 'steps' | 'calories';
 
@@ -25,7 +26,7 @@ export const METRICS: Record<MetricKey, Metric> = {
   rhr: { name: 'Resting heart rate', unit: 'bpm', digits: 0, noise: 3, good: 'down', tone: 'recovery', about: 'Lower is generally better. A jump of 5 or more can follow illness, stress, alcohol or a late night.', value: (d) => d?.rhr },
   resp: { name: 'Breathing rate', unit: 'a minute', digits: 1, noise: 1, good: 'down', tone: 'sleep', about: 'Breaths a minute while you sleep. It barely moves from night to night, so a rise is worth noticing.', value: (d) => d?.resp },
   spo2: { name: 'Blood oxygen', unit: '%', digits: 1, noise: 1, good: 'up', tone: 'sleep', about: 'Average overnight oxygen level. 95 to 100% is typical.', value: (d) => d?.spo2 },
-  temp: { name: 'Skin temperature', unit: '°C', digits: 1, noise: 0.5, good: null, tone: 'strain', about: 'How far last night was from your own normal.', value: (d) => (d?.temp_nightly != null && d.temp_baseline != null ? d.temp_nightly - d.temp_baseline : null) },
+  temp: { name: 'Skin temperature', unit: '°C', digits: 1, noise: 0.5, good: null, tone: 'strain', about: 'How far a night was from your last seven. A cold or warm room moves it a lot, so it only counts against recovery when it’s up and your heart or breathing rate is up too. After changing city it settles in about four nights.', value: (_, s) => parseDetails(s?.details_json).recovery?.tempDev },
   vo2max: { name: 'VO₂ max', unit: '', digits: 1, noise: 1, good: 'up', tone: 'recovery', about: 'An estimate of how much oxygen you can use at full effort. The strongest single factor in Cirrus Age.', value: (d) => d?.vo2max },
   steps: { name: 'Steps', unit: '', digits: 0, noise: 1000, good: 'up', tone: 'strain', about: 'Steps each day, from your phone and the band.', value: (d) => d?.steps },
   calories: { name: 'Calories', unit: 'kcal', digits: 0, noise: 200, good: null, tone: 'strain', about: 'Everything you burned, including what your body uses at rest.', value: (d) => d?.calories },
@@ -43,6 +44,9 @@ export function series(key: MetricKey, to: string, days: number): Point[] {
     return { date, value: METRICS[key].value(daily.get(date), scores.get(date), nights.get(date) ?? null) ?? null };
   });
 }
+
+/** These count up through the day, so today's can't be held against full days. */
+export const TOTALS: MetricKey[] = ['strain', 'steps', 'calories'];
 
 /** The user's own average before the last point, or null while there is too little to compare with. */
 export const usual = (points: Point[]): Baseline | null => baselineOf(points.slice(0, -1).map((p) => p.value));

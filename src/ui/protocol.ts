@@ -63,7 +63,8 @@ export type Write = (typeof WRITES)[number];
 
 export type FromPage =
   | { id: number; call: keyof Calls; args: unknown }
-  | { write: Write; args: unknown[] }
+  /** Numbered, so the phone can say which changes a copy of the data already has. */
+  | { write: Write; args: unknown[]; n: number }
   /** The first picture is on screen. */
   | { drawn: true }
   /** Whether the status bar sits on something dark. */
@@ -74,7 +75,7 @@ export type FromPage =
 export type ToPage =
   | { id: number; result: unknown }
   | { id: number; error: string }
-  | { event: 'data'; snapshot: Snapshot }
+  | { event: 'data'; snapshot: Snapshot; seen: number }
   | { event: 'resume'; status: Status }
   | { event: 'open'; date: string }
   | { event: 'insets'; insets: Insets }

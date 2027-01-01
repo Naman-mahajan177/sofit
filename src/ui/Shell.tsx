@@ -40,6 +40,8 @@ function handleWorkoutTap(response: Notifications.NotificationResponse): string 
 export function Shell() {
   const web = useRef<WebView<object>>(null);
   const live = useRef(false);
+  /** The last change from the page that is in the database. */
+  const seen = useRef(0);
   const safe = useSafeAreaInsets();
   const [dark, setDark] = useState(true);
   const [keyboard, setKeyboard] = useState(0);
@@ -48,7 +50,7 @@ export function Shell() {
   const insets = useMemo(() => ({ top: safe.top, bottom: keyboard ? 0 : safe.bottom }), [safe.top, safe.bottom, keyboard]);
 
   const send = useCallback((message: ToPage) => web.current?.injectJavaScript(`window.cirrus?.take(${JSON.stringify(message)});true;`), []);
-  const changed = useCallback((snapshot: Snapshot) => send({ event: 'data', snapshot }), [send]);
+  const changed = useCallback((snapshot: Snapshot) => send({ event: 'data', snapshot, seen: seen.current }), [send]);
 
   const ready = useMemo(
     () =>
@@ -129,7 +131,10 @@ export function Shell() {
         (result) => send({ id: m.id, result }),
         (error: Error) => send({ id: m.id, error: error.message }),
       );
-    } else if ('write' in m) write(m.write, m.args);
+    } else if ('write' in m) {
+      write(m.write, m.args);
+      seen.current = m.n;
+    }
     else if ('drawn' in m) SplashScreen.hideAsync();
     else if ('dark' in m) setDark(m.dark);
     else if ('leave' in m) BackHandler.exitApp();
@@ -152,6 +157,7 @@ export function Shell() {
         }}
         onRenderProcessGone={() => {
           live.current = false;
+          seen.current = 0;
           setRun((n) => n + 1);
         }}
         setSupportMultipleWindows={false}

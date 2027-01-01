@@ -22,7 +22,7 @@ const LIMITS: { key: Exclude<keyof AlertSettings, 'enabled'>; name: string; unit
   { key: 'hrvDropSd', name: 'Heart rate variability below usual by', unit: 'SD', step: 0.5 },
   { key: 'spo2Min', name: 'Blood oxygen under', unit: '%', step: 1 },
   { key: 'respRise', name: 'Breathing rate above usual by', unit: 'a minute', step: 0.5 },
-  { key: 'tempDevC', name: 'Skin temperature away from usual by', unit: '°C', step: 0.1 },
+  { key: 'tempDevC', name: 'Skin temperature, with heart or breathing also up, by', unit: '°C', step: 0.1 },
   { key: 'batteryMin', name: 'Band battery under', unit: '%', step: 5 },
   { key: 'noSyncHours', name: 'Nothing from the band for', unit: 'hours', step: 6 },
 ];

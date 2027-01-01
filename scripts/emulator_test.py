@@ -80,9 +80,9 @@ if mode == 'release':
 else:
     clear_logs(); adb('install', sys.argv[2])
     # Notifications are still blocked here, as on a phone where the permission was refused.
-    launch(); find('How do you feel'); shot('2-day-blocked'); alive('the day with data')
+    launch(); find('How recovered do you feel'); shot('2-day-blocked'); alive('the day with data')
     tap(find('^4 of 5$')); time.sleep(3); shot('3-after-rating')
-    if any('How do you feel' in (n.get('text') or '') for n in nodes()):
+    if any('How recovered do you feel' in (n.get('text') or '') for n in nodes()):
         raise SystemExit('FAIL: recovery still hidden after rating')
     print('PASS: rating reveals recovery')
     scroll_to('Android is blocking notifications'); shot('3-blocked'); print('PASS: says so when notifications are blocked')
@@ -117,7 +117,7 @@ else:
     if count:
         raise SystemExit('FAIL: the same workout was announced twice')
     print('PASS: each workout is announced once')
-    if any('How do you feel' in (n.get('text') or '') for n in nodes()):
+    if any('How recovered do you feel' in (n.get('text') or '') for n in nodes()):
         raise SystemExit('FAIL: the rating was forgotten')
     print('PASS: what was changed on the page is still there after a restart')
 

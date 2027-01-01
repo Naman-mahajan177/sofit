@@ -17,6 +17,10 @@ import { AGE_MIN_NIGHTS, type AgeResult, bandNights, computeBioAge, PACE_MIN_NIG
 import { computeRecovery } from './recovery';
 import { sleepConsistency, sleepDebt, sleepEfficiency, sleepNeed, sleepPerformance } from './sleep';
 import { effectiveMaxHr, estimateTrimpFromDaily, strainFromTrimp, trimpFromMinutes } from './strain';
+import { temperatureShift } from './temperature';
+
+/** Goes up when the rules change, so stored scores are worked out again once. */
+export const RULES: number = 2;
 
 /** Minimum minutes of heart-rate data in a day before we trust it over the AZM estimate. */
 const MIN_HR_MINUTES = 60;
@@ -40,6 +44,10 @@ function computeStrainFor(date: string, profile: Profile) {
     );
     return { strain: strainFromTrimp(trimp), details: { trimp, source: 'heart-rate' as const, zoneMinutes, maxHr } };
   }
+  // Minutes are only kept for two weeks. A score made from them is better than a fresh guess without them.
+  const before = getScore(date);
+  const made = parseDetails(before?.details_json).strain;
+  if (before?.strain != null && made?.source === 'heart-rate' && daysBetween(date, today()) > 12) return { strain: before.strain, details: made };
   const daily = getDaily(date);
   if (!daily || (daily.steps == null && daily.azm_fat == null)) return null;
   const trimp = estimateTrimpFromDaily(daily);
@@ -76,8 +84,7 @@ function computeRecoveryFor(date: string, sleepPerf: number | null) {
   const day = getDaily(date);
   if (!day) return null;
   const history = getDailyRange(addDays(date, -30), addDays(date, -1));
-  const tempBaseline = day.temp_baseline ?? mean(history.map((h) => h.temp_nightly));
-  const tempDev = day.temp_nightly != null && tempBaseline != null ? day.temp_nightly - tempBaseline : null;
+  const tempDev = temperatureShift(day.temp_nightly, history.map((h) => h.temp_nightly));
   return computeRecovery(
     { hrv: day.hrv, rhr: day.rhr, resp: day.resp, tempDev, sleepPerf },
     { hrv: history.map((h) => h.hrv), rhr: history.map((h) => h.rhr), resp: history.map((h) => h.resp) },

@@ -52,13 +52,16 @@ describe('evaluateRules', () => {
     expect(twice.find((a) => a.kind === 'rhr')?.key).toBe('rhr:2026-10-24');
   });
 
-  it('flags an HRV crash, low SpO2, high breathing rate and a temperature swing', () => {
+  it('flags an HRV crash, low SpO2, high breathing rate and a fever-like temperature', () => {
     const alerts = evaluateRules(
       [...history, day(23, { hrv: 30, spo2: 91.5, resp: 18, temp_nightly: 34.8 })],
       null,
       settings,
     );
     expect(alerts.map((a) => a.kind).sort()).toEqual(['hrv', 'resp', 'spo2', 'temp']);
+    // The same temperature on its own, as after a move to a warmer city, is not worth a message.
+    expect(evaluateRules([...history, day(23, { temp_nightly: 35.5 })], null, settings)).toEqual([]);
+    expect(evaluateRules([...history, day(23, { temp_nightly: 31 })], null, settings)).toEqual([]);
   });
 
   it('flags low battery and a stale band sync', () => {

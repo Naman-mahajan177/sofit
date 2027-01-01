@@ -43,6 +43,19 @@ export function curve(p: [number, number][]): string {
   }, '');
 }
 
+/** Fills holes with a straight line between their edges, and the end with its last value when `onwards`. */
+function bridge(v: (number | null)[], onwards: boolean): (number | null)[] {
+  const out = [...v];
+  let last = -1;
+  v.forEach((b, i) => {
+    if (b == null) return;
+    if (last >= 0) for (let k = last + 1; k < i; k++) out[k] = v[last]! + ((b - v[last]!) * (k - last)) / (i - last);
+    last = i;
+  });
+  if (onwards && last >= 0) out.fill(v[last], last + 1);
+  return out;
+}
+
 const soften = (v: (number | null)[]) =>
   v.map((b, i) => {
     if (b == null) return null;
@@ -76,15 +89,28 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
     if (!width) return null;
     const raw = moments.map((m) => m.bpm);
     const end = raw.findLastIndex((v) => v != null);
-    // The band is usually some minutes behind. The land stays level until it catches up, rather than dropping away.
-    const mine = soften(raw.map((v, i) => (live && i > end && i <= end + 12 && end >= 0 ? raw[end] : v)));
-    const earlier = soften(moments.map((m) => m.earlier));
+    const first = raw.findIndex((v) => v != null);
+    // Where nothing was recorded the land carries on under a dashed edge: it is a guess. That goes for the last stretch too,
+    // because Google passes the band's heart rate on late.
+    const mine = soften(bridge(raw, live));
+    const earlier = soften(bridge(moments.map((m) => m.earlier), false));
     const top = Math.max(142, ...mine.map((v) => v ?? 0), ...earlier.map((v) => v ?? 0));
     const x = (i: number) => (i / (moments.length - 1)) * width;
     const y = (bpm: number | null) => height - land - ((Math.max(FLOOR, bpm ?? FLOOR) - FLOOR) / (top - FLOOR)) * (height - land - 62);
     const points = mine.map((v, i) => [x(i), y(v)] as [number, number]);
     const close = ` L${width},${height} L0,${height} Z`;
-    return { x, y, points, end, front: curve(points) + close, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
+    const guess: string[] = [];
+    for (let a = Math.max(0, first), i = a; end >= 0 && i < raw.length; i++) {
+      const last = i === raw.length - 1;
+      if (!last && (raw[i + 1] == null) === (raw[i] == null)) continue;
+      // Single missing readings are not worth showing.
+      const from = raw[a] == null ? Math.max(0, a - 1) : a;
+      const to = raw[a] == null ? Math.min(raw.length - 1, i + 1) : i;
+      const part = points.slice(from, to + 1);
+      if (raw[a] == null && i - a >= 2 && part.length > 1 && mine[to] != null) guess.push(curve(part));
+      a = i + 1;
+    }
+    return { x, y, points, end, front: curve(points) + close, guess, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
   }, [moments, width, height, live]);
 
   const asleep = runs(moments, (m) => (m.stage ? 'sleep' : null)).filter((r) => r.b - r.a > 4);
@@ -92,6 +118,22 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
   const point = at == null ? null : moments[at];
   const every = width < 700 ? 6 : 3;
   const ticks = moments.map((m, i) => ({ i, d: new Date(m.ts * 1000) })).filter(({ i, d }) => d.getMinutes() === 0 && d.getHours() % every === 0 && i > 3 && i < moments.length - 4);
+
+  // Names of workouts that are close together are stacked, so they never print over each other.
+  const placed: { from: number; to: number; y: number }[] = [];
+  const labels = !shape
+    ? []
+    : sessions.map((r) => {
+        const found = workouts.find((w) => w.w.start === r.key)!;
+        const text = `${workoutName(found.w)}${found.hr ? `, ${found.hr.peakHr} bpm` : ''}`;
+        const half = text.length * 3.9 + 4;
+        const peak = shape.points.slice(r.a, r.b + 1).reduce((p, q) => (q[1] < p[1] ? q : p));
+        const x = Math.max(half + 4, Math.min(width - half - 4, peak[0]));
+        const near = placed.filter((l) => l.from < x + half && l.to > x - half);
+        const y = Math.max(12, Math.min(peak[1] - 28, ...near.map((l) => l.y - 20)));
+        placed.push({ from: x - half, to: x + half, y });
+        return { r, peak, x, y, text };
+      });
 
   const describe = (m: Moment) => {
     const name = m.workout ? workoutName(workouts.find((w) => w.w.start === m.workout)!.w) : m.stage ? STAGE[m.stage] : null;
@@ -125,6 +167,9 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
         <svg width={width} height={height} className="ridge-svg">
           {shape.back && <path d={shape.back} className="ridge-back" />}
           <path d={shape.front} className="ridge-front" />
+          {shape.guess.map((d) => (
+            <path key={d} d={d} className="ridge-guess" />
+          ))}
           {asleep.map((r) => (
             <path key={r.a} d={curve(shape.points.slice(r.a, r.b + 1))} className="ridge-edge is-sleep" />
           ))}
@@ -146,16 +191,12 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
             ) : null;
           })}
           {at == null &&
-            sessions.map((r) => {
-              const peak = shape.points.slice(r.a, r.b + 1).reduce((p, q) => (q[1] < p[1] ? q : p));
-              const x = Math.max(74, Math.min(width - 84, peak[0]));
-              const found = workouts.find((w) => w.w.start === r.key)!;
+            labels.map(({ r, peak, x, y, text }) => {
               return (
                 <g key={r.key}>
-                  <line x1={peak[0]} x2={peak[0]} y1={peak[1] - 6} y2={peak[1] - 20} className="ridge-leader" />
-                  <text x={x} y={peak[1] - 28} textAnchor="middle" className="ridge-label">
-                    {workoutName(found.w)}
-                    {found.hr ? `, ${found.hr.peakHr} bpm` : ''}
+                  {y === peak[1] - 28 && <line x1={peak[0]} x2={peak[0]} y1={peak[1] - 6} y2={y + 8} className="ridge-leader" />}
+                  <text x={x} y={y} textAnchor="middle" className="ridge-label">
+                    {text}
                   </text>
                 </g>
               );

@@ -4,7 +4,7 @@ import { parseIsoDate, today } from '@/lib/date';
 import { baselineOf, mean, present } from '@/lib/stats';
 
 import { useRead } from './data';
-import { type MetricKey, METRICS, series, show } from './metrics';
+import { type MetricKey, METRICS, series, show, TOTALS } from './metrics';
 import { curve, useWidth } from './Ridge';
 
 const RANGES = [7, 30, 90] as const;
@@ -21,7 +21,9 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m: 
   }, [metric]);
   const m = METRICS[metric];
   const points = useRead(() => series(metric, today(), days), [metric, days]);
-  const values = present(points.map((p) => p.value));
+  const counting = TOTALS.includes(metric);
+  // Today's total is still going up, so it stays out of the average.
+  const values = present((counting ? points.slice(0, -1) : points).map((p) => p.value));
   const avg = mean(values);
   const unit = m.unit ? ` ${m.unit}` : '';
   return (
@@ -47,8 +49,8 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m: 
             ))}
           </div>
         </header>
-        {values.length === 0 ? (
-          <p className="quiet big">Nothing recorded in the last {days} days. Wear the band, and this fills in by itself.</p>
+        {present(points.map((p) => p.value)).length === 0 ? (
+          <p className="quiet big">{metric === 'temp' ? 'This starts on your fourth night with the band, once there are three to compare with.' : `Nothing recorded in the last ${days} days. Wear the band, and this fills in by itself.`}</p>
         ) : table ? (
           <div className="table-wrap">
             <table>
@@ -72,7 +74,7 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m: 
             </table>
           </div>
         ) : (
-          <Chart metric={metric} points={points} avg={baselineOf(values)?.avg ?? null} />
+          <Chart metric={metric} points={points} avg={metric === 'temp' ? 0 : (baselineOf(values)?.avg ?? null)} />
         )}
         {values.length > 0 && (
           <footer>
@@ -99,9 +101,9 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m: 
                 </dd>
               </div>
               <div>
-                <dt>Days recorded</dt>
+                <dt>{counting ? 'Full days' : 'Days recorded'}</dt>
                 <dd>
-                  {values.length} of {days}
+                  {values.length} of {counting ? days - 1 : days}
                 </dd>
               </div>
             </dl>
@@ -115,6 +117,23 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m: 
   );
 }
 
+/** A bar with a rounded top, standing on the axis. */
+const bar = (x: number, y: number, w: number, h: number) => {
+  const r = Math.min(w / 2, 5, h);
+  return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
+};
+
+/** Round numbers that suit the range: 5,000 and 10,000, never 5,353. */
+function rounds(lo: number, hi: number, digits: number): number[] {
+  const rough = (hi - lo) / 4;
+  const size = 10 ** Math.floor(Math.log10(rough));
+  const step = Math.max(10 ** -digits, size * ([1, 2, 2.5, 5, 10].find((m) => m * size >= rough * 0.8) ?? 10));
+  const tidy = digits === 0 && step === 2.5 ? 2 : step;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / tidy - 1e-9) * tidy; v <= hi + 1e-9; v += tidy) out.push(Number(v.toFixed(4)));
+  return out;
+}
+
 function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<typeof series>; avg: number | null }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [at, setAt] = useState<number | null>(null);
@@ -122,7 +141,7 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
   const height = width < 600 ? 280 : 400;
   const pad = { l: 8, r: 54, t: 26, b: 34 };
   const have = points.map((p, i) => ({ i, v: p.value })).filter((p): p is { i: number; v: number } => p.v != null);
-  const zero = metric === 'strain' || metric === 'steps' || metric === 'calories';
+  const zero = TOTALS.includes(metric);
   let lo = zero ? 0 : Math.min(...have.map((p) => p.v), avg != null ? avg - m.noise * 1.5 : Infinity);
   let hi = Math.max(...have.map((p) => p.v), avg != null ? avg + m.noise * 1.5 : -Infinity);
   // A range narrower than ordinary movement would make small wobbles look dramatic.
@@ -132,9 +151,11 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
   const span = hi - lo;
   if (!zero) lo -= span * 0.08;
   hi += span * 0.06;
-  const x = (i: number) => pad.l + (i / (points.length - 1)) * (width - pad.l - pad.r);
+  const slot = (width - pad.l - pad.r) / points.length;
+  // Totals are bars, one to a day. Everything else is a line between nights.
+  const x = (i: number) => (zero ? pad.l + (i + 0.5) * slot : pad.l + (i / (points.length - 1)) * (width - pad.l - pad.r));
   const y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (height - pad.t - pad.b);
-  const marks = Array.from({ length: 4 }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / 4);
+  const marks = rounds(lo, hi, m.digits);
   const every = Math.max(1, Math.round(points.length / (width < 600 ? 4 : 7)));
   const nearest = (clientX: number, box: DOMRect) => {
     const px = clientX - box.left;
@@ -146,7 +167,6 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
   };
   const shown = points[at ?? have.at(-1)!.i];
   const line = curve(have.map((p) => [x(p.i), y(p.v)]));
-  const first = have[0].i;
   const final = have.at(-1)!.i;
   return (
     <div
@@ -172,7 +192,10 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
           {show(metric, shown.value)}
           {m.unit && <small> {m.unit}</small>}
         </b>
-        <span>{long(shown.date)}</span>
+        <span>
+          {long(shown.date)}
+          {zero && shown.date === today() && ', so far'}
+        </span>
       </p>
       {width > 0 && (
         <svg width={width} height={height} aria-hidden="true">
@@ -180,14 +203,25 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
             <g key={v}>
               <line x1={pad.l} x2={width - pad.r + 6} y1={y(v)} y2={y(v)} className="grid" />
               <text x={width} y={y(v) + 4} textAnchor="end" className="axis">
-                {show(metric, v)}
+                {zero && marks.every(Number.isInteger) ? v.toLocaleString() : show(metric, v)}
               </text>
             </g>
           ))}
-          {avg != null && m.noise > 0 && <rect x={pad.l} width={width - pad.l - pad.r} y={y(Math.min(hi, avg + m.noise))} height={y(Math.max(lo, avg - m.noise)) - y(Math.min(hi, avg + m.noise))} rx="4" className="chart-band" />}
-          {zero && <path d={`${line} L${x(final)},${height - pad.b} L${x(first)},${height - pad.b} Z`} className="chart-fill" />}
-          <path d={line} className="chart-line" />
-          {have.length <= 31 && have.map((p) => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="3" className="chart-dot" />)}
+          {!zero && avg != null && m.noise > 0 && <rect x={pad.l} width={width - pad.l - pad.r} y={y(Math.min(hi, avg + m.noise))} height={y(Math.max(lo, avg - m.noise)) - y(Math.min(hi, avg + m.noise))} rx="4" className="chart-band" />}
+          {zero ? (
+            have.map((p) => {
+              const top = y(p.v);
+              const w = Math.max(2, Math.min(44, slot * 0.68));
+              const today_ = p.i === points.length - 1;
+              return <path key={p.i} d={bar(x(p.i) - w / 2, top, w, height - pad.b - top)} className={`chart-bar ${at === p.i ? 'is-read' : ''} ${today_ ? 'is-today' : ''}`} />;
+            })
+          ) : (
+            <>
+              <path d={line} className="chart-line" />
+              {have.length <= 31 && have.map((p) => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="3" className="chart-dot" />)}
+            </>
+          )}
+          {zero && avg != null && <line x1={pad.l} x2={width - pad.r} y1={y(avg)} y2={y(avg)} className="chart-average" />}
           {points.map((p, i) =>
             (points.length - 1 - i) % every === 0 && x(i) > 20 ? (
               <text key={p.date} x={x(i)} y={height - 8} textAnchor={i === points.length - 1 ? 'end' : 'middle'} className="axis">
@@ -195,7 +229,7 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
               </text>
             ) : null,
           )}
-          {at != null && shown.value != null && (
+          {!zero && at != null && shown.value != null && (
             <g className="chart-now">
               <line x1={x(at)} x2={x(at)} y1={pad.t - 8} y2={height - pad.b} />
               <circle cx={x(at)} cy={y(shown.value)} r="6" />

@@ -191,14 +191,14 @@ function Account({ onSignOut }: { onSignOut: () => void }) {
             <input type="password" autoComplete="new-password" required minLength={10} maxLength={200} placeholder="At least 10 characters" value={password} onChange={(e) => setPassword(e.target.value)} />
           </label>
           <p className="quiet">Google confirms it’s you, then every other browser is signed out.</p>
-          <button className="pill">Set new password</button>
+          <button className="pill">Continue</button>
         </form>
       )}
       {note && <p className="problem">{note}</p>}
       <div className="actions">
         {!changing && (
           <button className="pill soft" onClick={() => setChanging(true)}>
-            Change password
+            Set a new password
           </button>
         )}
         <button className="pill soft" onClick={onSignOut}>

@@ -24,8 +24,22 @@ export function call<K extends keyof Calls>(name: K, ...[args]: Parameters<Calls
   });
 }
 
+type Change = { write: Write; args: unknown[]; n: number };
+let pending: Change[] = [];
+let count = 0;
+
 /** Repeats a change on the phone's database. */
-export const mirror = (write: Write, args: unknown[]) => post({ write, args });
+export function mirror(write: Write, args: unknown[]): void {
+  const change = { write, args, n: ++count };
+  pending.push(change);
+  post(change);
+}
+
+/** Changes made here that a copy of the data doesn't have yet, because it was taken just before they arrived. */
+export function missing(seen: number): Change[] {
+  pending = pending.filter((c) => c.n > seen);
+  return pending;
+}
 
 export function onPhone(listener: (e: PhoneEvent) => void): () => void {
   listeners.add(listener);

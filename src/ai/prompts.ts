@@ -1,12 +1,22 @@
-import { getDailyRange, getScoresRange } from '@/db/repo';
-import { addDays, today } from '@/lib/date';
-import { baselineOf, MIN_BASELINE, present, round } from '@/lib/stats';
+import { loadAlarms, nextWakeMinutes, tonightSleepNeed } from '@/alarm/plan';
+import { getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
+import { addDays, formatClock, formatDuration, minutesOfDay, today } from '@/lib/date';
+import { baselineOf, mean, MIN_BASELINE, present, round } from '@/lib/stats';
 import { sleepDebtAfter } from '@/scores/compute';
 import type { Profile } from '@/store/settings';
 
 import { profileSummary } from './tools';
 
 const clock = () => new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+/** The same plan the app shows, so the coach can't name a different bedtime. */
+function tonight(profile: Profile): string {
+  const { need } = tonightSleepNeed(profile);
+  const usual = mean(getSleepRange(addDays(today(), -13), today()).slice(-5).map((n) => minutesOfDay(n.end)));
+  const wake = loadAlarms().some((a) => a.enabled) ? nextWakeMinutes(loadAlarms()) : usual;
+  if (wake == null) return `Tonight's plan: ${formatDuration(need)} of sleep.`;
+  return `Tonight's plan, as shown in the app: be asleep by ${formatClock(wake - need)} to get ${formatDuration(need)} and wake at ${formatClock(wake)}.`;
+}
 
 function snapshot(profile: Profile): string {
   const end = today();
@@ -36,6 +46,7 @@ function snapshot(profile: Profile): string {
       ? 'Recovery has a score today.'
       : `Recovery has NO score today: the app has ${nights} earlier nights of HRV and needs ${MIN_BASELINE}. It is unknown, not good or bad.`,
     `Sleep debt owed tonight: ${sleepDebtAfter(end, profile)} min.`,
+    tonight(profile),
     'Last 7 days:',
     ...lines,
   ].join('\n');
@@ -46,8 +57,9 @@ export function coachSystemPrompt(profile: Profile): string {
 Today is ${today()}. User: ${profileSummary(profile)}.
 
 How the app's scores work:
-- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), resting HR, breathing rate, sleep performance, skin temperature deviation. Green ≥67, yellow 34 to 66, red <34.
-- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing.
+- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), resting HR, breathing rate, sleep performance. Skin temperature counts only when it is up together with resting HR or breathing, because a warm or cold room moves it too. Green ≥67, yellow 34 to 66, red <34.
+- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing. It never includes how hard a workout felt.
+- Effort (1 to 10) is how hard the user said a workout felt. Use it beside strain: high effort with low strain is normal for lifting, and the same workout feeling harder than before is a sign of tiredness.
 - Sleep performance: hours asleep vs sleep need. Need = baseline + extra after high strain + a third of recent sleep debt − naps.
 - Cirrus Age: biological age estimate from VO2 max, RHR, HRV, sleep duration and consistency, steps, zone 1-3 and zone 4-5 minutes, BMI.
 
@@ -60,8 +72,11 @@ Rules:
 - Today's steps, calories and strain are unfinished. Never call them low compared with a full day.
 - Use the tools to pull real data before making claims beyond the snapshot. Quote actual numbers and dates.
 - Explain the "why" by connecting metrics (e.g. late bedtime → short deep sleep → low HRV → low recovery).
-- Give specific, practical actions for today and tonight (training intensity, bedtime, caffeine/alcohol timing, hydration).
-- Keep answers tight: short paragraphs or bullets, no filler. Use **bold** for key numbers.
+- Give one or two specific actions that follow from these numbers. Skip stock advice (hydration, stretching, screens) unless the numbers point to it.
+- For a bedtime or wake time, use tonight's plan above. Never make up another one.
+- A cold or warm room, or a move to another city, explains a changed skin temperature. Don't read illness into it alone.
+- Open with the answer in one sentence. Then at most four short bullets or two short paragraphs, under 120 words unless asked for more. Use **bold** for two or three key numbers only.
+- Times as "1:49 AM", durations as "5h 32m", days as "last night" or "Thursday". Never write a date like 2027-01-01, and never use | or arrows.
 - Write plainly. Never use em dashes or en dashes; use commas, periods, colons or parentheses instead. Write ranges as "5 to 7".
 - You are not a doctor. For persistent abnormal readings (low SpO2, very high RHR, temperature spikes), suggest seeing a professional, without being alarmist.`;
 }

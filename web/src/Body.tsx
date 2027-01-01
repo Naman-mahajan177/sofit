@@ -37,7 +37,9 @@ function VitalRow({ metric, points, live, onOpen }: { metric: MetricKey; points:
   const good = delta == null || calm || !m.good ? null : delta > 0 === (m.good === 'up');
   const note =
     value == null
-      ? 'No reading'
+      ? metric === 'temp'
+        ? 'Needs 3 earlier nights'
+        : 'No reading'
       : unfinished
         ? base
           ? `so far, usually ${show(metric, base.avg)}`

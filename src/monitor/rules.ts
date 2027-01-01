@@ -1,6 +1,7 @@
 import type { PairedDevice } from '@/api/googleHealth';
 import type { DailyRow } from '@/db/types';
 import { mean, round, stdDev } from '@/lib/stats';
+import { temperatureShift } from '@/scores/temperature';
 import type { AlertSettings } from '@/store/settings';
 
 export type Alert = { key: string; kind: string; title: string; body: string };
@@ -69,17 +70,17 @@ export function evaluateRules(
       });
     }
 
-    const tempBase = latest.temp_baseline ?? mean(history.map((h) => h.temp_nightly));
-    if (tempBase != null && latest.temp_nightly != null) {
-      const dev = latest.temp_nightly - tempBase;
-      if (Math.abs(dev) >= s.tempDevC) {
-        alerts.push({
-          key: `temp:${d}`,
-          kind: 'temp',
-          title: `Skin temperature ${dev > 0 ? 'higher' : 'lower'} than usual`,
-          body: `${dev > 0 ? '+' : ''}${round(dev, 1)}°C vs your baseline overnight.`,
-        });
-      }
+    // On its own this is usually the room. Together with a faster heart or breathing it can be an illness.
+    const warmer = temperatureShift(latest.temp_nightly, history.map((h) => h.temp_nightly));
+    const faster = rhrBase != null && latest.rhr != null && latest.rhr >= rhrBase + 3;
+    const breathing = respBase != null && latest.resp != null && latest.resp >= respBase + 1;
+    if (warmer != null && warmer >= s.tempDevC && (faster || breathing)) {
+      alerts.push({
+        key: `temp:${d}`,
+        kind: 'temp',
+        title: `Skin temperature and ${faster ? 'resting heart rate' : 'breathing rate'} are both up`,
+        body: `Skin was ${round(warmer, 1)}°C warmer than your last week. The two together can come before feeling ill. Take it easy today.`,
+      });
     }
   }
 

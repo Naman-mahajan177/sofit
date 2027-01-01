@@ -13,6 +13,6 @@ export async function POST(req: Request): Promise<Response> {
   if (!config().allowed.includes(who)) return Response.json({ field: 'email', problem: 'This Cirrus is private, and that isn’t its owner’s email.' }, { status: 403 });
   const problem = passwordProblem(password, who);
   if (problem) return Response.json({ field: 'password', problem }, { status: 400 });
-  const { url, cookie } = toGoogle(req, { remember: !!remember, password: await hashPassword(password!) });
+  const { url, cookie } = toGoogle(req, { remember: !!remember, password: await hashPassword(password!) }, who);
   return Response.json({ next: url }, { headers: { 'Set-Cookie': cookie } });
 }

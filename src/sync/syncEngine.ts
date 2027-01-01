@@ -21,7 +21,7 @@ import {
 } from '@/db/repo';
 import type { DailyField, SleepStage, WorkoutRow } from '@/db/types';
 import { addDays, daysBetween, fromApiDate, isoDate, today } from '@/lib/date';
-import { recomputeScores } from '@/scores/compute';
+import { recomputeScores, RULES } from '@/scores/compute';
 import { loadProfile } from '@/store/settings';
 import { mergeWorkouts } from '@/workouts/merge';
 
@@ -379,7 +379,11 @@ async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
   ]);
 
   const profile = loadProfile();
-  if (profile) recomputeScores(from, to, profile);
+  if (profile) {
+    const changed = kvGet<number>('scores:rules', 1) !== RULES;
+    recomputeScores(changed ? addDays(to, -(BACKFILL_DAYS - 1)) : from, to, profile);
+    kvSet('scores:rules', RULES);
+  }
 
   const result: SyncResult = { from, to, errors, at: Date.now() };
   kvSet('sync:lastDate', to);
