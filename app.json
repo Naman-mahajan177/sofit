@@ -2,7 +2,7 @@
   "expo": {
     "name": "Cirrus",
     "slug": "sofit",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "sofit",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.sofit.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#07090C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -38,7 +38,8 @@
       [
         "expo-notifications",
         {
-          "color": "#16EC06"
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#88C6A0"
         }
       ],
       [

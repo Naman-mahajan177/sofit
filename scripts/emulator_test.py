@@ -56,6 +56,8 @@ if mode == 'release':
     adb('shell', 'am', 'force-stop', PKG)
     clear_logs(); adb('install', '-r', new); launch(); time.sleep(25); shot('1-after-upgrade'); alive('new version starts over the old one')
     find('Cirrus'); print('PASS: shows the new name')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
+    adb('shell', 'input', 'swipe', '500', '2000', '500', '600', '300'); time.sleep(4); shot('1-launcher')
     adb('uninstall', PKG); clear_logs(); adb('install', new); launch(); time.sleep(25); alive('fresh install starts')
 else:
     clear_logs(); adb('install', sys.argv[2])
