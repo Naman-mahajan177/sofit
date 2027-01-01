@@ -6,6 +6,10 @@ on:
         description: Publish the download
         type: boolean
         default: true
+      reuse:
+        description: Only run the robot, on the apps of this earlier run number
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -16,6 +20,7 @@ env:
 jobs:
   # Everything the phone needs. The robot's opinion comes afterwards and can't hold the download back.
   app:
+    if: inputs.reuse == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -62,6 +67,7 @@ jobs:
           gh release create "v$v" Cirrus.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Cirrus $v" --notes "For one phone." || gh release upload "v$v" Cirrus.apk --repo "$GITHUB_REPOSITORY" --clobber
   # The same app with made-up data, for the robot.
   selftest:
+    if: inputs.reuse == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -84,12 +90,18 @@ jobs:
         with: { name: selftest, path: cirrus-selftest.apk, retention-days: 3 }
   robot:
     needs: [app, selftest]
+    if: ${{ !cancelled() && (inputs.reuse != '' || (needs.app.result == 'success' && needs.selftest.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
-        with: { merge-multiple: true }
+        with:
+          pattern: "{app,selftest}"
+          merge-multiple: true
+          run-id: ${{ inputs.reuse || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: ls -la Cirrus.apk cirrus-selftest.apk
       - name: Boot emulator
         run: |
           sudo chmod 666 /dev/kvm
