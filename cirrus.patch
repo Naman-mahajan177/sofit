@@ -1,0 +1,1159 @@
+diff --git a/scripts/emulator_test.py b/scripts/emulator_test.py
+index f191d62..511d502 100644
+--- a/scripts/emulator_test.py
++++ b/scripts/emulator_test.py
+@@ -80,9 +80,9 @@ if mode == 'release':
+ else:
+     clear_logs(); adb('install', sys.argv[2])
+     # Notifications are still blocked here, as on a phone where the permission was refused.
+-    launch(); find('How do you feel'); shot('2-day-blocked'); alive('the day with data')
++    launch(); find('How recovered do you feel'); shot('2-day-blocked'); alive('the day with data')
+     tap(find('^4 of 5$')); time.sleep(3); shot('3-after-rating')
+-    if any('How do you feel' in (n.get('text') or '') for n in nodes()):
++    if any('How recovered do you feel' in (n.get('text') or '') for n in nodes()):
+         raise SystemExit('FAIL: recovery still hidden after rating')
+     print('PASS: rating reveals recovery')
+     scroll_to('Android is blocking notifications'); shot('3-blocked'); print('PASS: says so when notifications are blocked')
+@@ -117,7 +117,7 @@ else:
+     if count:
+         raise SystemExit('FAIL: the same workout was announced twice')
+     print('PASS: each workout is announced once')
+-    if any('How do you feel' in (n.get('text') or '') for n in nodes()):
++    if any('How recovered do you feel' in (n.get('text') or '') for n in nodes()):
+         raise SystemExit('FAIL: the rating was forgotten')
+     print('PASS: what was changed on the page is still there after a restart')
+ 
+diff --git a/src/ai/prompts.ts b/src/ai/prompts.ts
+index adc4b66..2897ffc 100644
+--- a/src/ai/prompts.ts
++++ b/src/ai/prompts.ts
+@@ -1,6 +1,7 @@
+-import { getDailyRange, getScoresRange } from '@/db/repo';
+-import { addDays, today } from '@/lib/date';
+-import { baselineOf, MIN_BASELINE, present, round } from '@/lib/stats';
++import { loadAlarms, nextWakeMinutes, tonightSleepNeed } from '@/alarm/plan';
++import { getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
++import { addDays, formatClock, formatDuration, minutesOfDay, today } from '@/lib/date';
++import { baselineOf, mean, MIN_BASELINE, present, round } from '@/lib/stats';
+ import { sleepDebtAfter } from '@/scores/compute';
+ import type { Profile } from '@/store/settings';
+ 
+@@ -8,6 +9,15 @@ import { profileSummary } from './tools';
+ 
+ const clock = () => new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+ 
++/** The same plan the app shows, so the coach can't name a different bedtime. */
++function tonight(profile: Profile): string {
++  const { need } = tonightSleepNeed(profile);
++  const usual = mean(getSleepRange(addDays(today(), -13), today()).slice(-5).map((n) => minutesOfDay(n.end)));
++  const wake = loadAlarms().some((a) => a.enabled) ? nextWakeMinutes(loadAlarms()) : usual;
++  if (wake == null) return `Tonight's plan: ${formatDuration(need)} of sleep.`;
++  return `Tonight's plan, as shown in the app: be asleep by ${formatClock(wake - need)} to get ${formatDuration(need)} and wake at ${formatClock(wake)}.`;
++}
++
+ function snapshot(profile: Profile): string {
+   const end = today();
+   const days = getDailyRange(addDays(end, -6), end);
+@@ -36,6 +46,7 @@ function snapshot(profile: Profile): string {
+       ? 'Recovery has a score today.'
+       : `Recovery has NO score today: the app has ${nights} earlier nights of HRV and needs ${MIN_BASELINE}. It is unknown, not good or bad.`,
+     `Sleep debt owed tonight: ${sleepDebtAfter(end, profile)} min.`,
++    tonight(profile),
+     'Last 7 days:',
+     ...lines,
+   ].join('\n');
+@@ -46,8 +57,9 @@ export function coachSystemPrompt(profile: Profile): string {
+ Today is ${today()}. User: ${profileSummary(profile)}.
+ 
+ How the app's scores work:
+-- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), resting HR, breathing rate, sleep performance, skin temperature deviation. Green ≥67, yellow 34 to 66, red <34.
+-- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing.
++- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), resting HR, breathing rate, sleep performance. Skin temperature counts only when it is up together with resting HR or breathing, because a warm or cold room moves it too. Green ≥67, yellow 34 to 66, red <34.
++- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing. It never includes how hard a workout felt.
++- Effort (1 to 10) is how hard the user said a workout felt. Use it beside strain: high effort with low strain is normal for lifting, and the same workout feeling harder than before is a sign of tiredness.
+ - Sleep performance: hours asleep vs sleep need. Need = baseline + extra after high strain + a third of recent sleep debt − naps.
+ - Cirrus Age: biological age estimate from VO2 max, RHR, HRV, sleep duration and consistency, steps, zone 1-3 and zone 4-5 minutes, BMI.
+ 
+@@ -60,8 +72,11 @@ Rules:
+ - Today's steps, calories and strain are unfinished. Never call them low compared with a full day.
+ - Use the tools to pull real data before making claims beyond the snapshot. Quote actual numbers and dates.
+ - Explain the "why" by connecting metrics (e.g. late bedtime → short deep sleep → low HRV → low recovery).
+-- Give specific, practical actions for today and tonight (training intensity, bedtime, caffeine/alcohol timing, hydration).
+-- Keep answers tight: short paragraphs or bullets, no filler. Use **bold** for key numbers.
++- Give one or two specific actions that follow from these numbers. Skip stock advice (hydration, stretching, screens) unless the numbers point to it.
++- For a bedtime or wake time, use tonight's plan above. Never make up another one.
++- A cold or warm room, or a move to another city, explains a changed skin temperature. Don't read illness into it alone.
++- Open with the answer in one sentence. Then at most four short bullets or two short paragraphs, under 120 words unless asked for more. Use **bold** for two or three key numbers only.
++- Times as "1:49 AM", durations as "5h 32m", days as "last night" or "Thursday". Never write a date like 2027-01-01, and never use | or arrows.
+ - Write plainly. Never use em dashes or en dashes; use commas, periods, colons or parentheses instead. Write ranges as "5 to 7".
+ - You are not a doctor. For persistent abnormal readings (low SpO2, very high RHR, temperature spikes), suggest seeing a professional, without being alarmist.`;
+ }
+diff --git a/src/ai/text.ts b/src/ai/text.ts
+index bfcb363..59569d8 100644
+--- a/src/ai/text.ts
++++ b/src/ai/text.ts
+@@ -7,6 +7,8 @@ export function cleanAiText(text: string): string {
+     .replace(/(\d)\s*[–—]\s*(\d)/g, '$1-$2')
+     .replace(/^(\s*)[–—]\s+/gm, '$1- ')
+     .replace(/[ \t]*[—–][ \t]*/g, ', ')
++    .replace(/[ \t]*(?:→|->|=>)[ \t]*/g, ' to ')
++    .replace(/[ \t]+\|[ \t]+/g, ', ')
+     .replace(/,\s*([.,;:!?)])/g, '$1')
+     .replace(/,\s*$/gm, '');
+ }
+diff --git a/src/ai/tools.ts b/src/ai/tools.ts
+index d3b2bfa..e037a3e 100644
+--- a/src/ai/tools.ts
++++ b/src/ai/tools.ts
+@@ -1,19 +1,21 @@
+ import {
+   getDailyRange,
+   getHrMinutes,
++  getNotes,
+   getRecentAlerts,
+   getScoresRange,
+   getSleepRange,
+   getWorkoutsRange,
+ } from '@/db/repo';
+-import type { SleepStage } from '@/db/types';
+-import { addDays, ageFrom, daysBetween, parseIsoDate, today } from '@/lib/date';
++import type { SleepRow, SleepStage } from '@/db/types';
++import { addDays, ageFrom, daysBetween, formatClock, minutesOfDay, parseIsoDate, today } from '@/lib/date';
+ import { round } from '@/lib/stats';
+ import { AGE_MIN_NIGHTS } from '@/scores/age';
+ import { getAgeSummary, parseDetails } from '@/scores/compute';
+ import { fallAsleepMinutes } from '@/scores/sleep';
+ import type { Profile } from '@/store/settings';
+ import { getStoredDevice } from '@/sync/syncEngine';
++import { durationMin, sessionLoad } from '@/workouts/summary';
+ 
+ import type { ToolDefinition } from './types';
+ 
+@@ -87,6 +89,12 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
+   },
+ ];
+ 
++const clock = (t: string | number) => formatClock(minutesOfDay(t));
++const share = (s: SleepRow) => {
++  const of = (m: number | null) => (m != null && s.minutes_in_period ? Math.round((m / s.minutes_in_period) * 100) : null);
++  return { deep: of(s.deep), light: of(s.light), rem: of(s.rem), awake: of(s.awake) };
++};
++
+ function clampRange(args: Record<string, unknown>, maxDays: number): [string, string] {
+   const to = typeof args.to === 'string' ? args.to : today();
+   let from = typeof args.from === 'string' ? args.from : addDays(to, -6);
+@@ -113,8 +121,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
+           hrv_ms: round(d.hrv, 1),
+           spo2_pct: round(d.spo2, 1),
+           breathing_rate: round(d.resp, 1),
+-          skin_temp_dev_c:
+-            d.temp_nightly != null && d.temp_baseline != null ? round(d.temp_nightly - d.temp_baseline, 2) : null,
++          skin_temp_vs_last_7_nights_c: round(details.recovery?.tempDev, 1),
+           vo2max: round(d.vo2max, 1),
+           // Today's totals are still counting up.
+           day_complete: d.date < today(),
+@@ -130,8 +137,8 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
+       return getSleepRange(from, to, false).map((s) => ({
+         date: s.date,
+         main: !!s.is_main,
+-        bedtime: new Date(s.start).toLocaleTimeString(),
+-        wake: new Date(s.end).toLocaleTimeString(),
++        bedtime: clock(s.start),
++        wake: clock(s.end),
+         asleep_min: s.minutes_asleep,
+         awake_min: s.minutes_awake,
+         in_bed_min: s.minutes_in_period,
+@@ -139,10 +146,12 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
+         deep_min: s.deep,
+         light_min: s.light,
+         rem_min: s.rem,
++        // The same shares the app shows, of the whole time in bed.
++        share_of_night_pct: share(s),
+         stages: includeStages && s.stages_json
+           ? (JSON.parse(s.stages_json) as SleepStage[]).map((st) => ({
+               type: st.type,
+-              start: new Date(st.start).toLocaleTimeString(),
++              start: clock(st.start),
+               minutes: Math.round((new Date(st.end).getTime() - new Date(st.start).getTime()) / 60000),
+             }))
+           : undefined,
+@@ -150,11 +159,16 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
+     }
+     case 'get_workouts': {
+       const [from, to] = clampRange(args, 120);
++      const notes = new Map(getNotes(1000).map((n) => [n.start, n]));
+       return getWorkoutsRange(from, to).map((w) => ({
+         date: w.date,
+         type: w.name ?? w.type,
+-        start: new Date(w.start).toLocaleString(),
+-        minutes: w.duration_s != null ? Math.round(w.duration_s / 60) : null,
++        start: clock(w.start),
++        minutes: durationMin(w),
++        workout_strain: notes.get(w.start)?.strain ?? null,
++        // How hard it felt, 1 to 10, and that times the minutes. Strain itself only counts heart rate.
++        effort_user_rated: notes.get(w.start)?.effort ?? null,
++        effort_load: notes.get(w.start)?.effort ? sessionLoad(notes.get(w.start)!.effort!, w) : null,
+         calories: round(w.calories),
+         avg_hr: w.avg_hr,
+         azm: w.azm,
+@@ -195,7 +209,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
+       return {
+         device: getStoredDevice(),
+         alerts: getRecentAlerts(15).map((a) => ({
+-          when: new Date(a.ts).toLocaleString(),
++          when: `${new Date(a.ts).toLocaleDateString(undefined, { weekday: 'long' })} ${clock(a.ts)}`,
+           title: a.title,
+           body: a.body,
+         })),
+diff --git a/src/monitor/__tests__/rules.test.ts b/src/monitor/__tests__/rules.test.ts
+index 61858cc..2b421cb 100644
+--- a/src/monitor/__tests__/rules.test.ts
++++ b/src/monitor/__tests__/rules.test.ts
+@@ -52,13 +52,16 @@ describe('evaluateRules', () => {
+     expect(twice.find((a) => a.kind === 'rhr')?.key).toBe('rhr:2026-10-24');
+   });
+ 
+-  it('flags an HRV crash, low SpO2, high breathing rate and a temperature swing', () => {
++  it('flags an HRV crash, low SpO2, high breathing rate and a fever-like temperature', () => {
+     const alerts = evaluateRules(
+       [...history, day(23, { hrv: 30, spo2: 91.5, resp: 18, temp_nightly: 34.8 })],
+       null,
+       settings,
+     );
+     expect(alerts.map((a) => a.kind).sort()).toEqual(['hrv', 'resp', 'spo2', 'temp']);
++    // The same temperature on its own, as after a move to a warmer city, is not worth a message.
++    expect(evaluateRules([...history, day(23, { temp_nightly: 35.5 })], null, settings)).toEqual([]);
++    expect(evaluateRules([...history, day(23, { temp_nightly: 31 })], null, settings)).toEqual([]);
+   });
+ 
+   it('flags low battery and a stale band sync', () => {
+diff --git a/src/monitor/rules.ts b/src/monitor/rules.ts
+index bfa478c..f47b84d 100644
+--- a/src/monitor/rules.ts
++++ b/src/monitor/rules.ts
+@@ -1,6 +1,7 @@
+ import type { PairedDevice } from '@/api/googleHealth';
+ import type { DailyRow } from '@/db/types';
+ import { mean, round, stdDev } from '@/lib/stats';
++import { temperatureShift } from '@/scores/temperature';
+ import type { AlertSettings } from '@/store/settings';
+ 
+ export type Alert = { key: string; kind: string; title: string; body: string };
+@@ -69,17 +70,17 @@ export function evaluateRules(
+       });
+     }
+ 
+-    const tempBase = latest.temp_baseline ?? mean(history.map((h) => h.temp_nightly));
+-    if (tempBase != null && latest.temp_nightly != null) {
+-      const dev = latest.temp_nightly - tempBase;
+-      if (Math.abs(dev) >= s.tempDevC) {
+-        alerts.push({
+-          key: `temp:${d}`,
+-          kind: 'temp',
+-          title: `Skin temperature ${dev > 0 ? 'higher' : 'lower'} than usual`,
+-          body: `${dev > 0 ? '+' : ''}${round(dev, 1)}°C vs your baseline overnight.`,
+-        });
+-      }
++    // On its own this is usually the room. Together with a faster heart or breathing it can be an illness.
++    const warmer = temperatureShift(latest.temp_nightly, history.map((h) => h.temp_nightly));
++    const faster = rhrBase != null && latest.rhr != null && latest.rhr >= rhrBase + 3;
++    const breathing = respBase != null && latest.resp != null && latest.resp >= respBase + 1;
++    if (warmer != null && warmer >= s.tempDevC && (faster || breathing)) {
++      alerts.push({
++        key: `temp:${d}`,
++        kind: 'temp',
++        title: `Skin temperature and ${faster ? 'resting heart rate' : 'breathing rate'} are both up`,
++        body: `Skin was ${round(warmer, 1)}°C warmer than your last week. The two together can come before feeling ill. Take it easy today.`,
++      });
+     }
+   }
+ 
+diff --git a/src/scores/__tests__/scores.test.ts b/src/scores/__tests__/scores.test.ts
+index dcf22b8..bd9ae5f 100644
+--- a/src/scores/__tests__/scores.test.ts
++++ b/src/scores/__tests__/scores.test.ts
+@@ -4,6 +4,7 @@ import { baselineOf } from '@/lib/stats';
+ 
+ import { bandNights, computeBioAge, paceOfAging } from '../age';
+ import { computeRecovery } from '../recovery';
++import { temperatureShift } from '../temperature';
+ import { fallAsleepMinutes, sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
+ import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from '../strain';
+ 
+@@ -96,9 +97,20 @@ describe('recovery', () => {
+     expect(computeRecovery({ ...onBaseline, rhr: 68 }, baseline).score!).toBeLessThan(base);
+   });
+ 
+-  it('penalises a skin temperature swing', () => {
++  it('counts a warmer night only when the heart or breathing is up too, and never a cold one', () => {
+     const base = computeRecovery(onBaseline, baseline).score!;
+-    expect(computeRecovery({ ...onBaseline, tempDev: 1.2 }, baseline).score!).toBeLessThan(base);
++    expect(computeRecovery({ ...onBaseline, tempDev: 1.2 }, baseline).score).toBe(base);
++    expect(computeRecovery({ ...onBaseline, tempDev: -2 }, baseline).score).toBe(base);
++    const racing = { ...onBaseline, rhr: 66 };
++    expect(computeRecovery({ ...racing, tempDev: 1.2 }, baseline).score!).toBeLessThan(computeRecovery(racing, baseline).score!);
++    expect(computeRecovery({ ...racing, tempDev: -2 }, baseline).score).toBe(computeRecovery(racing, baseline).score);
++  });
++
++  it('gets used to a colder or warmer place within a few nights', () => {
++    expect(temperatureShift(34, [34.1, 33.9])).toBeNull();
++    const pune = [34, 34.1, 33.9, 34, 34.1, 34, 33.9];
++    expect(temperatureShift(33, pune)).toBeCloseTo(-1);
++    expect(temperatureShift(33, [...pune, 33, 33.1, 32.9, 33])).toBeCloseTo(0, 0);
+   });
+ 
+   it('waits for four nights of HRV before scoring', () => {
+diff --git a/src/scores/compute.ts b/src/scores/compute.ts
+index 93dc843..916c26e 100644
+--- a/src/scores/compute.ts
++++ b/src/scores/compute.ts
+@@ -17,6 +17,10 @@ import { AGE_MIN_NIGHTS, type AgeResult, bandNights, computeBioAge, PACE_MIN_NIG
+ import { computeRecovery } from './recovery';
+ import { sleepConsistency, sleepDebt, sleepEfficiency, sleepNeed, sleepPerformance } from './sleep';
+ import { effectiveMaxHr, estimateTrimpFromDaily, strainFromTrimp, trimpFromMinutes } from './strain';
++import { temperatureShift } from './temperature';
++
++/** Goes up when the rules change, so stored scores are worked out again once. */
++export const RULES: number = 2;
+ 
+ /** Minimum minutes of heart-rate data in a day before we trust it over the AZM estimate. */
+ const MIN_HR_MINUTES = 60;
+@@ -40,6 +44,10 @@ function computeStrainFor(date: string, profile: Profile) {
+     );
+     return { strain: strainFromTrimp(trimp), details: { trimp, source: 'heart-rate' as const, zoneMinutes, maxHr } };
+   }
++  // Minutes are only kept for two weeks. A score made from them is better than a fresh guess without them.
++  const before = getScore(date);
++  const made = parseDetails(before?.details_json).strain;
++  if (before?.strain != null && made?.source === 'heart-rate' && daysBetween(date, today()) > 12) return { strain: before.strain, details: made };
+   const daily = getDaily(date);
+   if (!daily || (daily.steps == null && daily.azm_fat == null)) return null;
+   const trimp = estimateTrimpFromDaily(daily);
+@@ -76,8 +84,7 @@ function computeRecoveryFor(date: string, sleepPerf: number | null) {
+   const day = getDaily(date);
+   if (!day) return null;
+   const history = getDailyRange(addDays(date, -30), addDays(date, -1));
+-  const tempBaseline = day.temp_baseline ?? mean(history.map((h) => h.temp_nightly));
+-  const tempDev = day.temp_nightly != null && tempBaseline != null ? day.temp_nightly - tempBaseline : null;
++  const tempDev = temperatureShift(day.temp_nightly, history.map((h) => h.temp_nightly));
+   return computeRecovery(
+     { hrv: day.hrv, rhr: day.rhr, resp: day.resp, tempDev, sleepPerf },
+     { hrv: history.map((h) => h.hrv), rhr: history.map((h) => h.rhr), resp: history.map((h) => h.resp) },
+diff --git a/src/scores/recovery.ts b/src/scores/recovery.ts
+index dd08e68..e598011 100644
+--- a/src/scores/recovery.ts
++++ b/src/scores/recovery.ts
+@@ -5,7 +5,7 @@ export type RecoveryInput = {
+   hrv: number | null;
+   rhr: number | null;
+   resp: number | null;
+-  /** Nightly skin temperature minus personal baseline, °C. */
++  /** Last night's skin temperature against the nights before it, °C. */
+   tempDev: number | null;
+   sleepPerf: number | null;
+ };
+@@ -62,9 +62,10 @@ export function computeRecovery(input: RecoveryInput, baseline: RecoveryBaseline
+     totalWeight += w;
+   }
+   let combined = weighted / totalWeight;
+-  if (input.tempDev != null && Math.abs(input.tempDev) > 0.5) {
+-    combined -= Math.abs(input.tempDev) - 0.5;
+-  }
++  // A warm or cold room moves skin temperature as much as an illness does, so it only counts when it is up
++  // and the heart or the breathing is working harder too (both are inverted: below zero is worse).
++  const strained = (rhrZ ?? 0) < -0.5 || (respZ ?? 0) < -0.5;
++  if (strained && input.tempDev != null && input.tempDev > 0.5) combined -= Math.min(1.5, input.tempDev - 0.5);
+   // Logistic map: an average day (combined = 0) lands around 62%.
+   const score = 100 / (1 + Math.exp(-1.6 * (combined + 0.3)));
+   return { score: Math.round(clamp(score, 1, 99)), details };
+diff --git a/src/scores/temperature.ts b/src/scores/temperature.ts
+new file mode 100644
+index 0000000..f0378c7
+--- /dev/null
++++ b/src/scores/temperature.ts
+@@ -0,0 +1,17 @@
++import { present } from '@/lib/stats';
++
++/** Earlier nights needed before a temperature can be called high or low. */
++export const TEMP_MIN_NIGHTS = 3;
++
++/**
++ * How far a night was from the middle of the last seven, in °C. Google compares with a much longer stretch, which
++ * goes wrong for weeks after moving between a warm and a cold place. This settles in about four nights.
++ * `previous` is oldest first and ends the night before.
++ */
++export function temperatureShift(night: number | null | undefined, previous: (number | null | undefined)[]): number | null {
++  const last = present(previous).slice(-7).sort((a, b) => a - b);
++  if (night == null || last.length < TEMP_MIN_NIGHTS) return null;
++  const mid = last.length / 2;
++  const median = last.length % 2 ? last[Math.floor(mid)] : (last[mid - 1] + last[mid]) / 2;
++  return night - median;
++}
+diff --git a/src/sync/syncEngine.ts b/src/sync/syncEngine.ts
+index ce935da..4b8e1ed 100644
+--- a/src/sync/syncEngine.ts
++++ b/src/sync/syncEngine.ts
+@@ -21,7 +21,7 @@ import {
+ } from '@/db/repo';
+ import type { DailyField, SleepStage, WorkoutRow } from '@/db/types';
+ import { addDays, daysBetween, fromApiDate, isoDate, today } from '@/lib/date';
+-import { recomputeScores } from '@/scores/compute';
++import { recomputeScores, RULES } from '@/scores/compute';
+ import { loadProfile } from '@/store/settings';
+ import { mergeWorkouts } from '@/workouts/merge';
+ 
+@@ -379,7 +379,11 @@ async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
+   ]);
+ 
+   const profile = loadProfile();
+-  if (profile) recomputeScores(from, to, profile);
++  if (profile) {
++    const changed = kvGet<number>('scores:rules', 1) !== RULES;
++    recomputeScores(changed ? addDays(to, -(BACKFILL_DAYS - 1)) : from, to, profile);
++    kvSet('scores:rules', RULES);
++  }
+ 
+   const result: SyncResult = { from, to, errors, at: Date.now() };
+   kvSet('sync:lastDate', to);
+diff --git a/src/ui/Shell.tsx b/src/ui/Shell.tsx
+index 96ed610..48d6870 100644
+--- a/src/ui/Shell.tsx
++++ b/src/ui/Shell.tsx
+@@ -40,6 +40,8 @@ function handleWorkoutTap(response: Notifications.NotificationResponse): string
+ export function Shell() {
+   const web = useRef<WebView<object>>(null);
+   const live = useRef(false);
++  /** The last change from the page that is in the database. */
++  const seen = useRef(0);
+   const safe = useSafeAreaInsets();
+   const [dark, setDark] = useState(true);
+   const [keyboard, setKeyboard] = useState(0);
+@@ -48,7 +50,7 @@ export function Shell() {
+   const insets = useMemo(() => ({ top: safe.top, bottom: keyboard ? 0 : safe.bottom }), [safe.top, safe.bottom, keyboard]);
+ 
+   const send = useCallback((message: ToPage) => web.current?.injectJavaScript(`window.cirrus?.take(${JSON.stringify(message)});true;`), []);
+-  const changed = useCallback((snapshot: Snapshot) => send({ event: 'data', snapshot }), [send]);
++  const changed = useCallback((snapshot: Snapshot) => send({ event: 'data', snapshot, seen: seen.current }), [send]);
+ 
+   const ready = useMemo(
+     () =>
+@@ -129,7 +131,10 @@ export function Shell() {
+         (result) => send({ id: m.id, result }),
+         (error: Error) => send({ id: m.id, error: error.message }),
+       );
+-    } else if ('write' in m) write(m.write, m.args);
++    } else if ('write' in m) {
++      write(m.write, m.args);
++      seen.current = m.n;
++    }
+     else if ('drawn' in m) SplashScreen.hideAsync();
+     else if ('dark' in m) setDark(m.dark);
+     else if ('leave' in m) BackHandler.exitApp();
+@@ -152,6 +157,7 @@ export function Shell() {
+         }}
+         onRenderProcessGone={() => {
+           live.current = false;
++          seen.current = 0;
+           setRun((n) => n + 1);
+         }}
+         setSupportMultipleWindows={false}
+diff --git a/src/ui/protocol.ts b/src/ui/protocol.ts
+index 29a3502..3deec8c 100644
+--- a/src/ui/protocol.ts
++++ b/src/ui/protocol.ts
+@@ -63,7 +63,8 @@ export type Write = (typeof WRITES)[number];
+ 
+ export type FromPage =
+   | { id: number; call: keyof Calls; args: unknown }
+-  | { write: Write; args: unknown[] }
++  /** Numbered, so the phone can say which changes a copy of the data already has. */
++  | { write: Write; args: unknown[]; n: number }
+   /** The first picture is on screen. */
+   | { drawn: true }
+   /** Whether the status bar sits on something dark. */
+@@ -74,7 +75,7 @@ export type FromPage =
+ export type ToPage =
+   | { id: number; result: unknown }
+   | { id: number; error: string }
+-  | { event: 'data'; snapshot: Snapshot }
++  | { event: 'data'; snapshot: Snapshot; seen: number }
+   | { event: 'resume'; status: Status }
+   | { event: 'open'; date: string }
+   | { event: 'insets'; insets: Insets }
+diff --git a/web/api/_session.ts b/web/api/_session.ts
+index 81a56ab..e54b799 100644
+--- a/web/api/_session.ts
++++ b/web/api/_session.ts
+@@ -93,7 +93,7 @@ export async function token(params: Record<string, string>): Promise<{ status: n
+ export const fromOurPage = (req: Request) => req.headers.get('x-cirrus') === '1' && ['same-origin', null].includes(req.headers.get('sec-fetch-site'));
+ 
+ /** Starts Google's sign-in page. The cookie proves that whoever comes back is whoever left. */
+-export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'password'>): { url: string; cookie: string } {
++export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'password'>, email?: string): { url: string; cookie: string } {
+   const state = random();
+   const verifier = random();
+   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+@@ -108,7 +108,8 @@ export function toGoogle(req: Request, extra: Pick<Pending, 'remember' | 'passwo
+     // Both are needed for Google to hand out a token that renews itself.
+     access_type: 'offline',
+     prompt: 'consent',
+-    ...(config().allowed.length === 1 ? { login_hint: config().allowed[0] } : {}),
++    // Only when the visitor typed it. Filling it in for everyone would tell strangers whose account this is.
++    ...(email ? { login_hint: email } : {}),
+   }).toString();
+   return { url: url.toString(), cookie: pendingCookie({ state, verifier, at: Date.now(), ...extra }) };
+ }
+diff --git a/web/api/signup.ts b/web/api/signup.ts
+index 8a06b9a..9c4456e 100644
+--- a/web/api/signup.ts
++++ b/web/api/signup.ts
+@@ -13,6 +13,6 @@ export async function POST(req: Request): Promise<Response> {
+   if (!config().allowed.includes(who)) return Response.json({ field: 'email', problem: 'This Cirrus is private, and that isn’t its owner’s email.' }, { status: 403 });
+   const problem = passwordProblem(password, who);
+   if (problem) return Response.json({ field: 'password', problem }, { status: 400 });
+-  const { url, cookie } = toGoogle(req, { remember: !!remember, password: await hashPassword(password!) });
++  const { url, cookie } = toGoogle(req, { remember: !!remember, password: await hashPassword(password!) }, who);
+   return Response.json({ next: url }, { headers: { 'Set-Cookie': cookie } });
+ }
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index f54d992..ed81e47 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -353,6 +353,9 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+   const nightsSoFar = d.details.recovery?.baselineDays ?? 0;
+   const whenReady = !isToday ? 'No score' : nightsSoFar >= MIN_BASELINE ? 'Not yet' : `From ${friendlyDate(addDays(date, MIN_BASELINE - nightsSoFar))}`;
+ 
++  /** Until there are enough earlier nights, the recovery arc counts them instead of looking empty. */
++  const learning = isToday && !scored && nightsSoFar < MIN_BASELINE ? { done: Math.min(MIN_BASELINE, nightsSoFar + (d.day?.hrv != null ? 1 : 0)), of: MIN_BASELINE } : null;
++
+   useEffect(() => {
+     const keys = (e: KeyboardEvent) => {
+       if ((e.target as HTMLElement).closest('input, textarea, select, dialog, [role=slider]') || e.metaKey || e.ctrlKey) return;
+@@ -402,6 +405,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+             <div className="hero-words">
+               <h1>{words.title}</h1>
+               <p>{words.detail}</p>
++              {scored && !asked && <Feel onRate={(n) => (saveCheckIn(date, n), bump())} />}
+               <p className="status">
+                 {sample ? (
+                   <>
+@@ -418,12 +422,12 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+               </p>
+             </div>
+             <div className="gauge">
+-              <Mark values={[(recovery ?? 0) / 100, (d.score?.sleep_perf ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
++              <Mark learning={learning} values={[(recovery ?? 0) / 100, (d.score?.sleep_perf ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
+               <p className="pulse">{isToday && line.latest ? <><b>{Math.round(line.latest.bpm)}</b>bpm{now - line.latest.ts * 1000 < 120_000 ? ' now' : `, ${relativeTime(line.latest.ts * 1000)}`}</> : peak ? <><b>{Math.round(peak)}</b>bpm peak</> : null}</p>
+               <dl>
+                 <div className="g-recovery">
+                   <dt>Recovery</dt>
+-                  <dd className={recovery == null ? 'text' : ''}>{recovery != null ? <>{recovery}<small>%</small></> : scored ? <Feel onRate={(n) => (saveCheckIn(date, n), bump())} /> : whenReady}</dd>
++                  <dd className={recovery == null ? 'text' : ''}>{recovery != null ? <>{recovery}<small>%</small></> : scored ? 'Rate first' : learning ? <>{learning.done} of {learning.of} nights<small>first score {friendlyDate(addDays(date, MIN_BASELINE - nightsSoFar))}</small></> : whenReady}</dd>
+                 </div>
+                 <div className="g-sleep">
+                   <dt>Sleep</dt>
+@@ -473,14 +477,17 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+ /** Asked before the score is shown, so the number can't sway the answer. */
+ function Feel({ onRate }: { onRate: (n: number) => void }) {
+   return (
+-    <span className="feel" role="group" aria-label="How recovered do you feel, from 1 wrecked to 5 great? Your score shows after you answer.">
+-      <span>How do you feel?</span>
+-      {[1, 2, 3, 4, 5].map((n) => (
+-        <button key={n} onClick={() => onRate(n)} aria-label={`${n} of 5${n === 1 ? ', wrecked' : n === 5 ? ', great' : ''}`}>
+-          {n}
+-        </button>
+-      ))}
+-    </span>
++    <div className="feel" role="group" aria-label="How recovered do you feel, from 1 wrecked to 5 great? Your score shows after you answer.">
++      <b>How recovered do you feel?</b>
++      <div>
++        {[1, 2, 3, 4, 5].map((n) => (
++          <button key={n} onClick={() => onRate(n)} aria-label={`${n} of 5${n === 1 ? ', wrecked' : n === 5 ? ', great' : ''}`}>
++            {n}
++          </button>
++        ))}
++      </div>
++      <small>1 is wrecked, 5 is great. Your recovery score shows once you’ve answered.</small>
++    </div>
+   );
+ }
+ 
+diff --git a/web/src/Body.tsx b/web/src/Body.tsx
+index b40fceb..1fa8a04 100644
+--- a/web/src/Body.tsx
++++ b/web/src/Body.tsx
+@@ -37,7 +37,9 @@ function VitalRow({ metric, points, live, onOpen }: { metric: MetricKey; points:
+   const good = delta == null || calm || !m.good ? null : delta > 0 === (m.good === 'up');
+   const note =
+     value == null
+-      ? 'No reading'
++      ? metric === 'temp'
++        ? 'Needs 3 earlier nights'
++        : 'No reading'
+       : unfinished
+         ? base
+           ? `so far, usually ${show(metric, base.avg)}`
+diff --git a/web/src/Mark.tsx b/web/src/Mark.tsx
+index 6d1d5f7..c477b34 100644
+--- a/web/src/Mark.tsx
++++ b/web/src/Mark.tsx
+@@ -9,7 +9,7 @@ const ARCS = [
+ const point = (r: number, deg: number) => `${512 + r * Math.cos((deg * Math.PI) / 180)} ${512 + r * Math.sin((deg * Math.PI) / 180)}`;
+ 
+ /** The logo. Given scores from 0 to 1 it becomes the gauge: each arc fills from its lower tip, round the back, to the top. */
+-export function Mark({ values, className }: { values?: (number | null)[]; className?: string }) {
++export function Mark({ values, className, learning }: { values?: (number | null)[]; className?: string; /** Nights gathered towards the first recovery score. The outer arc counts them. */ learning?: { done: number; of: number } | null }) {
+   const [drawn, setDrawn] = useState(!values);
+   useEffect(() => {
+     const id = requestAnimationFrame(() => setDrawn(true));
+@@ -20,6 +20,15 @@ export function Mark({ values, className }: { values?: (number | null)[]; classN
+       {ARCS.map(([r, up, low], i) => {
+         const d = `M${point(r, low)} A${r} ${r} 0 1 1 ${point(r, up)}`;
+         const value = values ? values[i] : 1;
++        if (learning && i === 0) {
++          const piece = '0.9 0.1 ';
++          return (
++            <g key={r} className="arc arc-0 is-learning">
++              <path d={d} pathLength={learning.of - 0.1} className="arc-track" strokeDasharray={piece.repeat(learning.of)} />
++              {learning.done > 0 && <path d={d} pathLength={learning.of - 0.1} className="arc-night" strokeDasharray={`${piece.repeat(learning.done)}0 99`} />}
++            </g>
++          );
++        }
+         return (
+           <g key={r} className={`arc arc-${i}`}>
+             {values && <path d={d} className="arc-track" />}
+diff --git a/web/src/Ridge.tsx b/web/src/Ridge.tsx
+index 1a4a4cf..007c0e2 100644
+--- a/web/src/Ridge.tsx
++++ b/web/src/Ridge.tsx
+@@ -43,6 +43,19 @@ export function curve(p: [number, number][]): string {
+   }, '');
+ }
+ 
++/** Fills holes with a straight line between their edges, and the end with its last value when `onwards`. */
++function bridge(v: (number | null)[], onwards: boolean): (number | null)[] {
++  const out = [...v];
++  let last = -1;
++  v.forEach((b, i) => {
++    if (b == null) return;
++    if (last >= 0) for (let k = last + 1; k < i; k++) out[k] = v[last]! + ((b - v[last]!) * (k - last)) / (i - last);
++    last = i;
++  });
++  if (onwards && last >= 0) out.fill(v[last], last + 1);
++  return out;
++}
++
+ const soften = (v: (number | null)[]) =>
+   v.map((b, i) => {
+     if (b == null) return null;
+@@ -76,15 +89,28 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
+     if (!width) return null;
+     const raw = moments.map((m) => m.bpm);
+     const end = raw.findLastIndex((v) => v != null);
+-    // The band is usually some minutes behind. The land stays level until it catches up, rather than dropping away.
+-    const mine = soften(raw.map((v, i) => (live && i > end && i <= end + 12 && end >= 0 ? raw[end] : v)));
+-    const earlier = soften(moments.map((m) => m.earlier));
++    const first = raw.findIndex((v) => v != null);
++    // Where nothing was recorded the land carries on under a dashed edge: it is a guess. That goes for the last stretch too,
++    // because Google passes the band's heart rate on late.
++    const mine = soften(bridge(raw, live));
++    const earlier = soften(bridge(moments.map((m) => m.earlier), false));
+     const top = Math.max(142, ...mine.map((v) => v ?? 0), ...earlier.map((v) => v ?? 0));
+     const x = (i: number) => (i / (moments.length - 1)) * width;
+     const y = (bpm: number | null) => height - land - ((Math.max(FLOOR, bpm ?? FLOOR) - FLOOR) / (top - FLOOR)) * (height - land - 62);
+     const points = mine.map((v, i) => [x(i), y(v)] as [number, number]);
+     const close = ` L${width},${height} L0,${height} Z`;
+-    return { x, y, points, end, front: curve(points) + close, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
++    const guess: string[] = [];
++    for (let a = Math.max(0, first), i = a; end >= 0 && i < raw.length; i++) {
++      const last = i === raw.length - 1;
++      if (!last && (raw[i + 1] == null) === (raw[i] == null)) continue;
++      // Single missing readings are not worth showing.
++      const from = raw[a] == null ? Math.max(0, a - 1) : a;
++      const to = raw[a] == null ? Math.min(raw.length - 1, i + 1) : i;
++      const part = points.slice(from, to + 1);
++      if (raw[a] == null && i - a >= 2 && part.length > 1 && mine[to] != null) guess.push(curve(part));
++      a = i + 1;
++    }
++    return { x, y, points, end, front: curve(points) + close, guess, back: earlier.some((v) => v != null) ? curve(earlier.map((v, i) => [x(i), y(v) - 6])) + close : null };
+   }, [moments, width, height, live]);
+ 
+   const asleep = runs(moments, (m) => (m.stage ? 'sleep' : null)).filter((r) => r.b - r.a > 4);
+@@ -93,6 +119,22 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
+   const every = width < 700 ? 6 : 3;
+   const ticks = moments.map((m, i) => ({ i, d: new Date(m.ts * 1000) })).filter(({ i, d }) => d.getMinutes() === 0 && d.getHours() % every === 0 && i > 3 && i < moments.length - 4);
+ 
++  // Names of workouts that are close together are stacked, so they never print over each other.
++  const placed: { from: number; to: number; y: number }[] = [];
++  const labels = !shape
++    ? []
++    : sessions.map((r) => {
++        const found = workouts.find((w) => w.w.start === r.key)!;
++        const text = `${workoutName(found.w)}${found.hr ? `, ${found.hr.peakHr} bpm` : ''}`;
++        const half = text.length * 3.9 + 4;
++        const peak = shape.points.slice(r.a, r.b + 1).reduce((p, q) => (q[1] < p[1] ? q : p));
++        const x = Math.max(half + 4, Math.min(width - half - 4, peak[0]));
++        const near = placed.filter((l) => l.from < x + half && l.to > x - half);
++        const y = Math.max(12, Math.min(peak[1] - 28, ...near.map((l) => l.y - 20)));
++        placed.push({ from: x - half, to: x + half, y });
++        return { r, peak, x, y, text };
++      });
++
+   const describe = (m: Moment) => {
+     const name = m.workout ? workoutName(workouts.find((w) => w.w.start === m.workout)!.w) : m.stage ? STAGE[m.stage] : null;
+     return [m.bpm != null ? `${Math.round(m.bpm)} bpm` : live && moments.indexOf(m) > (shape?.end ?? 0) ? 'Not here yet' : 'No heart rate', name].filter(Boolean).join(', ');
+@@ -125,6 +167,9 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
+         <svg width={width} height={height} className="ridge-svg">
+           {shape.back && <path d={shape.back} className="ridge-back" />}
+           <path d={shape.front} className="ridge-front" />
++          {shape.guess.map((d) => (
++            <path key={d} d={d} className="ridge-guess" />
++          ))}
+           {asleep.map((r) => (
+             <path key={r.a} d={curve(shape.points.slice(r.a, r.b + 1))} className="ridge-edge is-sleep" />
+           ))}
+@@ -146,16 +191,12 @@ export function Ridge({ line, workouts, asleepMin, live }: { line: ReturnType<ty
+             ) : null;
+           })}
+           {at == null &&
+-            sessions.map((r) => {
+-              const peak = shape.points.slice(r.a, r.b + 1).reduce((p, q) => (q[1] < p[1] ? q : p));
+-              const x = Math.max(74, Math.min(width - 84, peak[0]));
+-              const found = workouts.find((w) => w.w.start === r.key)!;
++            labels.map(({ r, peak, x, y, text }) => {
+               return (
+                 <g key={r.key}>
+-                  <line x1={peak[0]} x2={peak[0]} y1={peak[1] - 6} y2={peak[1] - 20} className="ridge-leader" />
+-                  <text x={x} y={peak[1] - 28} textAnchor="middle" className="ridge-label">
+-                    {workoutName(found.w)}
+-                    {found.hr ? `, ${found.hr.peakHr} bpm` : ''}
++                  {y === peak[1] - 28 && <line x1={peak[0]} x2={peak[0]} y1={peak[1] - 6} y2={y + 8} className="ridge-leader" />}
++                  <text x={x} y={y} textAnchor="middle" className="ridge-label">
++                    {text}
+                   </text>
+                 </g>
+               );
+diff --git a/web/src/Settings.tsx b/web/src/Settings.tsx
+index e5c56c9..386ed52 100644
+--- a/web/src/Settings.tsx
++++ b/web/src/Settings.tsx
+@@ -191,14 +191,14 @@ function Account({ onSignOut }: { onSignOut: () => void }) {
+             <input type="password" autoComplete="new-password" required minLength={10} maxLength={200} placeholder="At least 10 characters" value={password} onChange={(e) => setPassword(e.target.value)} />
+           </label>
+           <p className="quiet">Google confirms it’s you, then every other browser is signed out.</p>
+-          <button className="pill">Set new password</button>
++          <button className="pill">Continue</button>
+         </form>
+       )}
+       {note && <p className="problem">{note}</p>}
+       <div className="actions">
+         {!changing && (
+           <button className="pill soft" onClick={() => setChanging(true)}>
+-            Change password
++            Set a new password
+           </button>
+         )}
+         <button className="pill soft" onClick={onSignOut}>
+diff --git a/web/src/Strain.tsx b/web/src/Strain.tsx
+index 363dadc..c453790 100644
+--- a/web/src/Strain.tsx
++++ b/web/src/Strain.tsx
+@@ -4,7 +4,7 @@ import { saveNote } from '@/db/repo';
+ import { addDays, formatDuration, parseIsoDate } from '@/lib/date';
+ import { useAppStore } from '@/store/settings';
+ import { isStrength, isWalk } from '@/workouts/merge';
+-import { sessionLoad, workoutName } from '@/workouts/summary';
++import { durationMin, sessionLoad, workoutName } from '@/workouts/summary';
+ 
+ import type { Day, Workout } from './data';
+ import { clock, curve, useWidth } from './Ridge';
+@@ -110,7 +110,9 @@ function WorkoutRow({ x }: { x: Workout }) {
+       {!isWalk(w) &&
+         (effort && !editing ? (
+           <p className="effort-done">
+-            Effort {effort} of 10, load {sessionLoad(effort, w)} <button onClick={() => setEditing(true)}>Change</button>
++            Effort {effort} of 10, a load of {sessionLoad(effort, w)} over {durationMin(w)} minutes.
++            <button onClick={() => setEditing(true)}>Change</button>
++            <small>Your coach sees this. Strain counts heart rate only.</small>
+           </p>
+         ) : (
+           <fieldset className="effort">
+diff --git a/web/src/Trends.tsx b/web/src/Trends.tsx
+index 5ea5718..1901653 100644
+--- a/web/src/Trends.tsx
++++ b/web/src/Trends.tsx
+@@ -4,7 +4,7 @@ import { parseIsoDate, today } from '@/lib/date';
+ import { baselineOf, mean, present } from '@/lib/stats';
+ 
+ import { useRead } from './data';
+-import { type MetricKey, METRICS, series, show } from './metrics';
++import { type MetricKey, METRICS, series, show, TOTALS } from './metrics';
+ import { curve, useWidth } from './Ridge';
+ 
+ const RANGES = [7, 30, 90] as const;
+@@ -21,7 +21,9 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m:
+   }, [metric]);
+   const m = METRICS[metric];
+   const points = useRead(() => series(metric, today(), days), [metric, days]);
+-  const values = present(points.map((p) => p.value));
++  const counting = TOTALS.includes(metric);
++  // Today's total is still going up, so it stays out of the average.
++  const values = present((counting ? points.slice(0, -1) : points).map((p) => p.value));
+   const avg = mean(values);
+   const unit = m.unit ? ` ${m.unit}` : '';
+   return (
+@@ -47,8 +49,8 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m:
+             ))}
+           </div>
+         </header>
+-        {values.length === 0 ? (
+-          <p className="quiet big">Nothing recorded in the last {days} days. Wear the band, and this fills in by itself.</p>
++        {present(points.map((p) => p.value)).length === 0 ? (
++          <p className="quiet big">{metric === 'temp' ? 'This starts on your fourth night with the band, once there are three to compare with.' : `Nothing recorded in the last ${days} days. Wear the band, and this fills in by itself.`}</p>
+         ) : table ? (
+           <div className="table-wrap">
+             <table>
+@@ -72,7 +74,7 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m:
+             </table>
+           </div>
+         ) : (
+-          <Chart metric={metric} points={points} avg={baselineOf(values)?.avg ?? null} />
++          <Chart metric={metric} points={points} avg={metric === 'temp' ? 0 : (baselineOf(values)?.avg ?? null)} />
+         )}
+         {values.length > 0 && (
+           <footer>
+@@ -99,9 +101,9 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m:
+                 </dd>
+               </div>
+               <div>
+-                <dt>Days recorded</dt>
++                <dt>{counting ? 'Full days' : 'Days recorded'}</dt>
+                 <dd>
+-                  {values.length} of {days}
++                  {values.length} of {counting ? days - 1 : days}
+                 </dd>
+               </div>
+             </dl>
+@@ -115,6 +117,23 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m:
+   );
+ }
+ 
++/** A bar with a rounded top, standing on the axis. */
++const bar = (x: number, y: number, w: number, h: number) => {
++  const r = Math.min(w / 2, 5, h);
++  return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
++};
++
++/** Round numbers that suit the range: 5,000 and 10,000, never 5,353. */
++function rounds(lo: number, hi: number, digits: number): number[] {
++  const rough = (hi - lo) / 4;
++  const size = 10 ** Math.floor(Math.log10(rough));
++  const step = Math.max(10 ** -digits, size * ([1, 2, 2.5, 5, 10].find((m) => m * size >= rough * 0.8) ?? 10));
++  const tidy = digits === 0 && step === 2.5 ? 2 : step;
++  const out: number[] = [];
++  for (let v = Math.ceil(lo / tidy - 1e-9) * tidy; v <= hi + 1e-9; v += tidy) out.push(Number(v.toFixed(4)));
++  return out;
++}
++
+ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<typeof series>; avg: number | null }) {
+   const [ref, width] = useWidth<HTMLDivElement>();
+   const [at, setAt] = useState<number | null>(null);
+@@ -122,7 +141,7 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
+   const height = width < 600 ? 280 : 400;
+   const pad = { l: 8, r: 54, t: 26, b: 34 };
+   const have = points.map((p, i) => ({ i, v: p.value })).filter((p): p is { i: number; v: number } => p.v != null);
+-  const zero = metric === 'strain' || metric === 'steps' || metric === 'calories';
++  const zero = TOTALS.includes(metric);
+   let lo = zero ? 0 : Math.min(...have.map((p) => p.v), avg != null ? avg - m.noise * 1.5 : Infinity);
+   let hi = Math.max(...have.map((p) => p.v), avg != null ? avg + m.noise * 1.5 : -Infinity);
+   // A range narrower than ordinary movement would make small wobbles look dramatic.
+@@ -132,9 +151,11 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
+   const span = hi - lo;
+   if (!zero) lo -= span * 0.08;
+   hi += span * 0.06;
+-  const x = (i: number) => pad.l + (i / (points.length - 1)) * (width - pad.l - pad.r);
++  const slot = (width - pad.l - pad.r) / points.length;
++  // Totals are bars, one to a day. Everything else is a line between nights.
++  const x = (i: number) => (zero ? pad.l + (i + 0.5) * slot : pad.l + (i / (points.length - 1)) * (width - pad.l - pad.r));
+   const y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (height - pad.t - pad.b);
+-  const marks = Array.from({ length: 4 }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / 4);
++  const marks = rounds(lo, hi, m.digits);
+   const every = Math.max(1, Math.round(points.length / (width < 600 ? 4 : 7)));
+   const nearest = (clientX: number, box: DOMRect) => {
+     const px = clientX - box.left;
+@@ -146,7 +167,6 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
+   };
+   const shown = points[at ?? have.at(-1)!.i];
+   const line = curve(have.map((p) => [x(p.i), y(p.v)]));
+-  const first = have[0].i;
+   const final = have.at(-1)!.i;
+   return (
+     <div
+@@ -172,7 +192,10 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
+           {show(metric, shown.value)}
+           {m.unit && <small> {m.unit}</small>}
+         </b>
+-        <span>{long(shown.date)}</span>
++        <span>
++          {long(shown.date)}
++          {zero && shown.date === today() && ', so far'}
++        </span>
+       </p>
+       {width > 0 && (
+         <svg width={width} height={height} aria-hidden="true">
+@@ -180,14 +203,25 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
+             <g key={v}>
+               <line x1={pad.l} x2={width - pad.r + 6} y1={y(v)} y2={y(v)} className="grid" />
+               <text x={width} y={y(v) + 4} textAnchor="end" className="axis">
+-                {show(metric, v)}
++                {zero && marks.every(Number.isInteger) ? v.toLocaleString() : show(metric, v)}
+               </text>
+             </g>
+           ))}
+-          {avg != null && m.noise > 0 && <rect x={pad.l} width={width - pad.l - pad.r} y={y(Math.min(hi, avg + m.noise))} height={y(Math.max(lo, avg - m.noise)) - y(Math.min(hi, avg + m.noise))} rx="4" className="chart-band" />}
+-          {zero && <path d={`${line} L${x(final)},${height - pad.b} L${x(first)},${height - pad.b} Z`} className="chart-fill" />}
+-          <path d={line} className="chart-line" />
+-          {have.length <= 31 && have.map((p) => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="3" className="chart-dot" />)}
++          {!zero && avg != null && m.noise > 0 && <rect x={pad.l} width={width - pad.l - pad.r} y={y(Math.min(hi, avg + m.noise))} height={y(Math.max(lo, avg - m.noise)) - y(Math.min(hi, avg + m.noise))} rx="4" className="chart-band" />}
++          {zero ? (
++            have.map((p) => {
++              const top = y(p.v);
++              const w = Math.max(2, Math.min(44, slot * 0.68));
++              const today_ = p.i === points.length - 1;
++              return <path key={p.i} d={bar(x(p.i) - w / 2, top, w, height - pad.b - top)} className={`chart-bar ${at === p.i ? 'is-read' : ''} ${today_ ? 'is-today' : ''}`} />;
++            })
++          ) : (
++            <>
++              <path d={line} className="chart-line" />
++              {have.length <= 31 && have.map((p) => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="3" className="chart-dot" />)}
++            </>
++          )}
++          {zero && avg != null && <line x1={pad.l} x2={width - pad.r} y1={y(avg)} y2={y(avg)} className="chart-average" />}
+           {points.map((p, i) =>
+             (points.length - 1 - i) % every === 0 && x(i) > 20 ? (
+               <text key={p.date} x={x(i)} y={height - 8} textAnchor={i === points.length - 1 ? 'end' : 'middle'} className="axis">
+@@ -195,7 +229,7 @@ function Chart({ metric, points, avg }: { metric: MetricKey; points: ReturnType<
+               </text>
+             ) : null,
+           )}
+-          {at != null && shown.value != null && (
++          {!zero && at != null && shown.value != null && (
+             <g className="chart-now">
+               <line x1={x(at)} x2={x(at)} y1={pad.t - 8} y2={height - pad.b} />
+               <circle cx={x(at)} cy={y(shown.value)} r="6" />
+diff --git a/web/src/main.tsx b/web/src/main.tsx
+index 4d742ed..cb92114 100644
+--- a/web/src/main.tsx
++++ b/web/src/main.tsx
+@@ -5,4 +5,8 @@ import { createRoot } from 'react-dom/client';
+ 
+ import { App } from './App';
+ 
++const root = document.documentElement;
++addEventListener('keydown', (e) => (e.key === 'Tab' || e.key.startsWith('Arrow')) && (root.dataset.keys = ''), true);
++addEventListener('pointerdown', () => delete root.dataset.keys, true);
++
+ createRoot(document.getElementById('root')!).render(<App />);
+diff --git a/web/src/metrics.ts b/web/src/metrics.ts
+index 5c1c8a1..e8b2b75 100644
+--- a/web/src/metrics.ts
++++ b/web/src/metrics.ts
+@@ -2,6 +2,7 @@ import { getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
+ import type { DailyRow, ScoreRow } from '@/db/types';
+ import { addDays } from '@/lib/date';
+ import { type Baseline, baselineOf } from '@/lib/stats';
++import { parseDetails } from '@/scores/compute';
+ 
+ export type MetricKey = 'recovery' | 'strain' | 'asleep' | 'hrv' | 'rhr' | 'resp' | 'spo2' | 'temp' | 'vo2max' | 'steps' | 'calories';
+ 
+@@ -25,7 +26,7 @@ export const METRICS: Record<MetricKey, Metric> = {
+   rhr: { name: 'Resting heart rate', unit: 'bpm', digits: 0, noise: 3, good: 'down', tone: 'recovery', about: 'Lower is generally better. A jump of 5 or more can follow illness, stress, alcohol or a late night.', value: (d) => d?.rhr },
+   resp: { name: 'Breathing rate', unit: 'a minute', digits: 1, noise: 1, good: 'down', tone: 'sleep', about: 'Breaths a minute while you sleep. It barely moves from night to night, so a rise is worth noticing.', value: (d) => d?.resp },
+   spo2: { name: 'Blood oxygen', unit: '%', digits: 1, noise: 1, good: 'up', tone: 'sleep', about: 'Average overnight oxygen level. 95 to 100% is typical.', value: (d) => d?.spo2 },
+-  temp: { name: 'Skin temperature', unit: '°C', digits: 1, noise: 0.5, good: null, tone: 'strain', about: 'How far last night was from your own normal.', value: (d) => (d?.temp_nightly != null && d.temp_baseline != null ? d.temp_nightly - d.temp_baseline : null) },
++  temp: { name: 'Skin temperature', unit: '°C', digits: 1, noise: 0.5, good: null, tone: 'strain', about: 'How far a night was from your last seven. A cold or warm room moves it a lot, so it only counts against recovery when it’s up and your heart or breathing rate is up too. After changing city it settles in about four nights.', value: (_, s) => parseDetails(s?.details_json).recovery?.tempDev },
+   vo2max: { name: 'VO₂ max', unit: '', digits: 1, noise: 1, good: 'up', tone: 'recovery', about: 'An estimate of how much oxygen you can use at full effort. The strongest single factor in Cirrus Age.', value: (d) => d?.vo2max },
+   steps: { name: 'Steps', unit: '', digits: 0, noise: 1000, good: 'up', tone: 'strain', about: 'Steps each day, from your phone and the band.', value: (d) => d?.steps },
+   calories: { name: 'Calories', unit: 'kcal', digits: 0, noise: 200, good: null, tone: 'strain', about: 'Everything you burned, including what your body uses at rest.', value: (d) => d?.calories },
+@@ -44,6 +45,9 @@ export function series(key: MetricKey, to: string, days: number): Point[] {
+   });
+ }
+ 
++/** These count up through the day, so today's can't be held against full days. */
++export const TOTALS: MetricKey[] = ['strain', 'steps', 'calories'];
++
+ /** The user's own average before the last point, or null while there is too little to compare with. */
+ export const usual = (points: Point[]): Baseline | null => baselineOf(points.slice(0, -1).map((p) => p.value));
+ 
+diff --git a/web/src/phone/PhoneSettings.tsx b/web/src/phone/PhoneSettings.tsx
+index cd711d5..1df712a 100644
+--- a/web/src/phone/PhoneSettings.tsx
++++ b/web/src/phone/PhoneSettings.tsx
+@@ -22,7 +22,7 @@ const LIMITS: { key: Exclude<keyof AlertSettings, 'enabled'>; name: string; unit
+   { key: 'hrvDropSd', name: 'Heart rate variability below usual by', unit: 'SD', step: 0.5 },
+   { key: 'spo2Min', name: 'Blood oxygen under', unit: '%', step: 1 },
+   { key: 'respRise', name: 'Breathing rate above usual by', unit: 'a minute', step: 0.5 },
+-  { key: 'tempDevC', name: 'Skin temperature away from usual by', unit: '°C', step: 0.1 },
++  { key: 'tempDevC', name: 'Skin temperature, with heart or breathing also up, by', unit: '°C', step: 0.1 },
+   { key: 'batteryMin', name: 'Band battery under', unit: '%', step: 5 },
+   { key: 'noSyncHours', name: 'Nothing from the band for', unit: 'hours', step: 6 },
+ ];
+diff --git a/web/src/phone/bridge.ts b/web/src/phone/bridge.ts
+index b0ac363..ea5bea3 100644
+--- a/web/src/phone/bridge.ts
++++ b/web/src/phone/bridge.ts
+@@ -24,8 +24,22 @@ export function call<K extends keyof Calls>(name: K, ...[args]: Parameters<Calls
+   });
+ }
+ 
++type Change = { write: Write; args: unknown[]; n: number };
++let pending: Change[] = [];
++let count = 0;
++
+ /** Repeats a change on the phone's database. */
+-export const mirror = (write: Write, args: unknown[]) => post({ write, args });
++export function mirror(write: Write, args: unknown[]): void {
++  const change = { write, args, n: ++count };
++  pending.push(change);
++  post(change);
++}
++
++/** Changes made here that a copy of the data doesn't have yet, because it was taken just before they arrived. */
++export function missing(seen: number): Change[] {
++  pending = pending.filter((c) => c.n > seen);
++  return pending;
++}
+ 
+ export function onPhone(listener: (e: PhoneEvent) => void): () => void {
+   listeners.add(listener);
+diff --git a/web/src/phone/start.ts b/web/src/phone/start.ts
+index 1da2a24..cd8345b 100644
+--- a/web/src/phone/start.ts
++++ b/web/src/phone/start.ts
+@@ -1,10 +1,10 @@
+-import { loadSnapshot, mirrorTo } from '~/shim/repo';
++import * as repo from '~/shim/repo';
+ import { goBack } from '~/platform';
+ import { useAppStore } from '@/store/settings';
+ import type { Insets, Status } from '@/ui/protocol';
+ import { create } from 'zustand';
+ 
+-import { call, listen, mirror, onPhone } from './bridge';
++import { call, listen, mirror, missing, onPhone } from './bridge';
+ 
+ /** What the phone allows right now. Read again each time the app comes back to the front. */
+ export const usePhone = create<{ status: Status | null }>(() => ({ status: null }));
+@@ -22,14 +22,18 @@ export async function startPhone(): Promise<boolean> {
+   document.documentElement.dataset.phone = '';
+   listen();
+   const first = await call('start');
+-  loadSnapshot(first.snapshot);
+-  mirrorTo(mirror);
++  repo.loadSnapshot(first.snapshot);
++  repo.mirrorTo(mirror);
+   setStatus(first.status);
+   inset(first.insets);
+   if (first.open) show(first.open);
+   onPhone((e) => {
+     if (e.event === 'data') {
+-      loadSnapshot(e.snapshot);
++      repo.loadSnapshot(e.snapshot);
++      // A tap made while the phone was syncing is put back on top.
++      repo.mirrorTo(null);
++      for (const { write, args } of missing(e.seen)) (repo[write] as (...a: unknown[]) => void)(...args);
++      repo.mirrorTo(mirror);
+       useAppStore.getState().bumpData();
+     } else if (e.event === 'resume') setStatus(e.status);
+     else if (e.event === 'insets') inset(e.insets);
+diff --git a/web/src/styles.css b/web/src/styles.css
+index 6debe36..c802982 100644
+--- a/web/src/styles.css
++++ b/web/src/styles.css
+@@ -85,7 +85,7 @@
+ }
+ 
+ * { box-sizing: border-box; margin: 0; }
+-html { scroll-behavior: smooth; }
++html { scroll-behavior: smooth; overflow-x: clip; }
+ body { min-height: 100vh; color: var(--on-sky); font-size: 16px; line-height: 1.5; overflow-x: hidden; }
+ button, input, select, textarea { font: inherit; color: inherit; }
+ button { border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
+@@ -95,6 +95,9 @@ h1, h2, h3, h4 { font-weight: 560; text-wrap: balance; }
+ p { text-wrap: pretty; }
+ dl, ul { padding: 0; list-style: none; }
+ dd { margin: 0; }
++/* Focus rings are for the keyboard. Taking a screenshot presses keys too, so only Tab and the arrows count. */
++:root:not([data-keys]) :is(button, a, dialog, .chart, .ridge):focus-visible { outline: none !important; }
++.chart:focus-visible, .ridge:focus-visible { outline: 1.5px solid var(--soft); outline-offset: 10px; border-radius: 12px; }
+ :focus-visible { outline: 2.5px solid currentColor; outline-offset: 3px; border-radius: 8px; }
+ ::selection { background: rgb(110 171 224 / 0.4); }
+ svg { display: block; overflow: visible; }
+@@ -137,6 +140,7 @@ text { font-family: var(--font); font-variant-numeric: tabular-nums; }
+ @media (hover: hover) { .top nav button:hover { background: var(--glass); } }
+ 
+ /* ---- the mark, as logo and as gauge ---- */
++.mark .is-learning path { stroke-linecap: butt; stroke-width: 40; } .mark .arc-night { stroke: var(--g-recovery); opacity: 0.55; }
+ .mark path { fill: none; stroke-linecap: round; }
+ .arc-track { stroke: var(--track); stroke-width: 40; }
+ .arc-fill { stroke-width: 40; stroke-dasharray: 1 1.2; transition: stroke-dashoffset 1.1s var(--ease); }
+@@ -164,10 +168,10 @@ text { font-family: var(--font); font-variant-numeric: tabular-nums; }
+ .g-recovery { --c: var(--g-recovery); } .g-sleep { --c: var(--g-sleep); } .g-strain { --c: var(--g-strain); }
+ .gauge dd { font-size: clamp(36px, 3.7vw, 54px); font-weight: 560; letter-spacing: -0.045em; line-height: 1.08; font-variant-numeric: tabular-nums; white-space: nowrap; }
+ .gauge dd small { font-size: 0.5em; letter-spacing: -0.02em; font-weight: 540; margin-left: 1px; }
++.gauge dd.text small { display: block; font-size: 14px; font-weight: 480; letter-spacing: 0; line-height: 1.2; margin: 0; color: var(--on-sky-soft); }
+ .gauge dd.text { font-size: 19px; letter-spacing: -0.02em; line-height: 1.7; }
+-.feel { display: flex; align-items: center; gap: 4px; }
+-.feel span { margin-right: 8px; }
+-.feel button { width: 40px; height: 40px; border-radius: 50%; background: var(--glass); font-size: 16px; font-weight: 560; letter-spacing: 0; }
++.feel { margin-top: 24px; } .feel b { font-weight: 560; font-size: 17px; } .feel div { display: flex; gap: 8px; margin: 10px 0 8px; } .feel small { display: block; font-size: 14px; color: var(--on-sky-soft); max-width: 40ch; }
++.feel button { width: 48px; height: 48px; border-radius: 50%; background: var(--glass); box-shadow: inset 0 0 0 1px var(--track); font-size: 18px; font-weight: 560; }
+ @media (hover: hover) { .feel button:hover { background: var(--on-sky); color: var(--land); } }
+ 
+ /* ---- the ridge ---- */
+@@ -175,6 +179,7 @@ text { font-family: var(--font); font-variant-numeric: tabular-nums; }
+ .ridge-svg { animation: rise 1s var(--ease) both; transform-origin: bottom; }
+ @keyframes rise { from { transform: scaleY(0.55); opacity: 0.4; } }
+ .ridge-front { fill: var(--land); }
++.ridge-guess { fill: none; stroke: #9fb0cc; stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
+ .ridge-back { fill: var(--haze); }
+ .ridge-edge { fill: none; stroke-width: 3; stroke-linecap: round; }
+ .ridge-edge.is-sleep { stroke: #6eabe0; }
+@@ -264,7 +269,7 @@ figcaption b { color: var(--ink); font-weight: 560; }
+ .effort button[aria-pressed='true'] { background: var(--pill); color: var(--pill-ink); }
+ @media (hover: hover) { .effort button:hover { background: var(--pill); color: var(--pill-ink); } }
+ .effort-done { grid-column: 1 / -1; color: var(--soft); }
+-.effort-done button { margin-left: 8px; color: var(--ink); }
++.effort-done button { margin-left: 8px; color: var(--ink); } .effort-done small { display: block; font-size: 14px; }
+ 
+ .band-wide { grid-template-columns: 1fr; gap: 32px; }
+ .vitals { display: grid; grid-template-columns: 1fr 1fr; column-gap: clamp(32px, 6vw, 96px); }
+@@ -315,6 +320,8 @@ figcaption b { color: var(--ink); font-weight: 560; }
+ .chart-read span { color: var(--soft); }
+ .chart-line { fill: none; stroke: var(--tone); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+ .chart-fill { fill: var(--tone); opacity: 0.1; }
++.chart-average { stroke: var(--ink); stroke-width: 1.25; stroke-dasharray: 5 5; opacity: 0.55; }
++.chart-bar { fill: var(--tone); opacity: 0.72; transition: opacity 0.12s; } .chart-bar.is-today { opacity: 0.36; } .chart-bar.is-read { opacity: 1; }
+ .chart-dot { fill: var(--sheet); stroke: var(--tone); stroke-width: 2; }
+ .chart-band { fill: var(--tone); opacity: 0.09; }
+ .chart-now line { stroke: var(--ink); opacity: 0.4; } .chart-now circle { fill: var(--tone); stroke: var(--sheet); stroke-width: 3; }
+@@ -400,7 +407,7 @@ input, select, textarea { border: 0; border-radius: 14px; background: var(--well
+   .top nav { order: 3; width: 100%; margin: 0 -10px; justify-content: space-between; } .top nav button { padding: 0 13px; }
+   .hero { grid-template-columns: 1fr; gap: 20px; padding-top: 14px; }
+   .gauge { justify-self: start; gap: 18px; }
+-  .gauge .mark { width: min(54vw, 250px); margin-left: -6px; } .pulse { left: calc(min(54vw, 250px) / 2 - 6px); } .gauge dl { gap: 10px; } .gauge dd { font-size: 36px; }
++  .gauge .mark { width: min(54vw, 250px); margin-left: -6px; } .pulse { left: calc(min(54vw, 250px) / 2 - 6px); } .gauge dl { gap: 10px; min-width: 0; } .gauge dd { font-size: 36px; } .pulse { font-size: 12.5px; }
+   .trends { grid-template-columns: 1fr; } .trend-list { display: flex; overflow-x: auto; margin: 0 -20px; padding: 2px 20px; scrollbar-width: none; } .trend-list button { white-space: nowrap; }
+   .stages { padding-left: 0; grid-template-columns: 1fr 1fr; }
+   .workout { grid-template-columns: 1fr auto; } .trace { grid-column: 1 / -1; grid-row: 2; }
+diff --git a/web/test/server.test.mjs b/web/test/server.test.mjs
+index 6c95d04..7131e15 100644
+--- a/web/test/server.test.mjs
++++ b/web/test/server.test.mjs
+@@ -57,6 +57,7 @@ test('asks Google only for reading, with a challenge', () => {
+   assert.equal(url.host, 'accounts.google.com');
+   assert.equal(url.searchParams.get('redirect_uri'), `${HOST}/api/callback`);
+   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
++  assert.ok(!url.href.includes('example.com'), 'the owner’s address must not reach strangers');
+   const scopes = url.searchParams.get('scope').split(' ').filter((s) => s.startsWith('https'));
+   assert.ok(scopes.length === 4 && scopes.every((s) => s.endsWith('.readonly')));
+ });
