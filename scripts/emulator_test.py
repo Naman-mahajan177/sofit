@@ -209,7 +209,7 @@ else:
     else:
         raise SystemExit('FAIL: test message not delivered')
     print('PASS: test message delivered')
-    press('^Mistral$', 'Mistral.*key|key.*Mistral'); shot('6-d-ai')
+    press('^Mistral$', 'confirm a phone number'); shot('6-d-ai')
     back(); time.sleep(2)
     adb('shell', 'cmd', 'uimode', 'night', 'yes'); adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(6)
     launch(); find('Cirrus'); time.sleep(3); shot('6-e-large-text'); alive('every screen')
