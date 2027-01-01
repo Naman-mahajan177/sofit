@@ -10,6 +10,7 @@ import { fallAsleepMinutes } from '@/scores/sleep';
 import { effectiveMaxHr } from '@/scores/strain';
 import { type Profile, useAppStore } from '@/store/settings';
 import { getLastSync, getStoredDevice } from '@/sync/syncEngine';
+import { isPottering } from '@/workouts/merge';
 import { workoutStrain } from '@/workouts/summary';
 
 const ms = (iso: string) => new Date(iso).getTime();
@@ -24,7 +25,7 @@ export function useRead<T>(read: () => T, deps: unknown[] = []): T {
 
 export function workoutsOn(from: string, to: string, profile: Profile) {
   const notes = getNotes();
-  return getWorkoutsRange(from, to).map((w: WorkoutRow) => {
+  return getWorkoutsRange(from, to).filter((w) => !isPottering(w)).map((w: WorkoutRow) => {
     const minutes = getHrMinutes(ms(w.start) / 1000 - 60, ms(w.end) / 1000);
     const restingHr = restingFor(w.date);
     return {

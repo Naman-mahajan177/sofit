@@ -377,17 +377,22 @@ export function getLastSync(): SyncResult | null {
   return kvGet<SyncResult | null>('sync:last', null);
 }
 
-let running: Promise<SyncResult> | null = null;
+let running: { full: boolean; done: Promise<SyncResult> } | null = null;
 
 /**
  * Pulls Google Health data into SQLite and recomputes scores. The first run backfills
  * 90 days; later runs start a few days before the last synced date.
  */
 export function syncAll(opts: { full?: boolean } = {}): Promise<SyncResult> {
-  running ??= doSync(opts).finally(() => {
-    running = null;
+  // An ordinary update can share one that is under way. A full one waits for it and then still runs, rather than be
+  // answered with the last few days.
+  if (running && (running.full || !opts.full)) return running.done;
+  const before = running?.done.catch(() => {}) ?? Promise.resolve();
+  const mine = { full: !!opts.full, done: before.then(() => doSync(opts)) };
+  running = mine;
+  return mine.done.finally(() => {
+    if (running === mine) running = null;
   });
-  return running;
 }
 
 async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {

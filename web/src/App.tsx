@@ -280,20 +280,27 @@ function useLive(sample: boolean, onSignedOut: () => void) {
   const [state, setState] = useState<{ busy: boolean; problem: string | null }>({ busy: false, problem: null });
   const last = useRef(0);
   const sync = useCallback(
-    async (full = false) => {
-      if (sample) return;
+    async (full = false): Promise<string | null> => {
+      if (sample) return null;
       last.current = Date.now();
       setState((s) => ({ ...s, busy: true }));
       try {
         if (!(await isSignedIn())) throw new AuthRequiredError();
         const { errors } = await syncAll({ full });
-        setState({ busy: false, problem: errors.length ? `${errors.length === 1 ? 'One kind of data' : `${errors.length} kinds of data`} didn’t arrive. ${errors[0]}` : null });
+        const problem = errors.length ? `${errors.length === 1 ? 'One kind of data' : `${errors.length} kinds of data`} didn’t arrive. ${errors[0]}` : null;
+        setState({ busy: false, problem });
         bump();
         const { profile, settings } = useAppStore.getState();
         if (profile) ensureMorningBrief(profile, settings).then((b) => b && bump()).catch(() => {});
+        return problem;
       } catch (e) {
-        if (e instanceof AuthRequiredError) return onSignedOut();
-        setState({ busy: false, problem: 'Can’t reach Google Health right now. Showing the last data that arrived.' });
+        if (e instanceof AuthRequiredError) {
+          onSignedOut();
+          return null;
+        }
+        const problem = 'Can’t reach Google Health right now. Showing the last data that arrived.';
+        setState({ busy: false, problem });
+        return problem;
       }
     },
     [sample, bump, onSignedOut],

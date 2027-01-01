@@ -4,7 +4,7 @@ import { addDays, friendlyDate, parseIsoDate, today } from '@/lib/date';
 import { baselineOf, mean, MIN_BASELINE, present } from '@/lib/stats';
 
 import { useRead } from './data';
-import { type MetricKey, METRICS, noiseOf, series, show, TOTALS } from './metrics';
+import { type MetricKey, METRICS, noiseOf, series, show, TOTALS, usual } from './metrics';
 import { curve, useWidth } from './Ridge';
 import { useScrub } from './scrub';
 
@@ -83,7 +83,7 @@ export function Trends({ metric, onMetric }: { metric: MetricKey; onMetric: (m: 
             </table>
           </div>
         ) : (
-          <Chart metric={metric} points={points} avg={metric === 'temp' ? 0 : (baselineOf(values)?.avg ?? null)} />
+          <Chart metric={metric} points={points} avg={metric === 'temp' ? 0 : ((TOTALS.includes(metric) ? baselineOf(values) : usual(points))?.avg ?? null)} />
         )}
         {values.length > 0 && (
           <footer>

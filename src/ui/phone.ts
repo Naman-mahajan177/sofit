@@ -1,8 +1,10 @@
 import * as BackgroundTask from 'expo-background-task';
 import Constants from 'expo-constants';
+import { File, Paths } from 'expo-file-system';
 import * as Notifications from 'expo-notifications';
+import * as Sharing from 'expo-sharing';
 import * as TaskManager from 'expo-task-manager';
-import { Alert, Linking, Platform, Share } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 
 import { deleteAlarm, openGoogleHealthApp, rescheduleAll, saveAlarm, saveBedtimeReminder } from '@/alarm/alarms';
 import { loadAlarms } from '@/alarm/plan';
@@ -122,9 +124,13 @@ export const handlers = (changed: (snapshot: Snapshot) => void): Handlers => ({
     } else await Linking.openSettings();
     return readStatus();
   },
-  async share({ title, text }) {
-    await Share.share({ title, message: text }).catch(() => {});
-    return null;
+  async shareFile({ name, type, data }) {
+    if (!(await Sharing.isAvailableAsync())) return false;
+    const file = new File(Paths.cache, name.replace(/[^\w .-]/g, ''));
+    file.create({ overwrite: true });
+    file.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    await Sharing.shareAsync(file.uri, { mimeType: type, dialogTitle: name });
+    return true;
   },
   confirm: ({ title, text, yes, danger }) =>
     new Promise((resolve) =>

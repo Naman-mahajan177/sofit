@@ -212,7 +212,7 @@ export function Ask({ profile, sample, hidden = false, onClose, onSettings }: { 
             ref={box}
             value={text}
             rows={1}
-            placeholder="Ask about your sleep, strain or recovery"
+            placeholder="Ask about your day"
             aria-label="Your question"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

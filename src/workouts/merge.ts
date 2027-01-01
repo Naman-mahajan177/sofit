@@ -12,6 +12,15 @@ export function isWalk(w: Pick<WorkoutRow, 'type'>): boolean {
 
 const ms = (s: string) => new Date(s).getTime();
 
+/**
+ * Phones log hours of pottering about as one long "walk". Under 2 km/h over the whole stretch, nobody was walking, so
+ * it isn't shown as a workout. The heart rate still counts towards the day.
+ */
+export function isPottering(w: Pick<WorkoutRow, 'type' | 'source' | 'start' | 'end' | 'distance_m'>): boolean {
+  if (!isWalk(w) || w.source == null || w.source === 'band' || w.distance_m == null) return false;
+  return w.distance_m / 1000 / ((ms(w.end) - ms(w.start)) / 3_600_000) < 2;
+}
+
 /** Milliseconds two sessions have in common. */
 export function overlapMs(a: { start: string; end: string }, b: { start: string; end: string }): number {
   return Math.max(0, Math.min(ms(a.end), ms(b.end)) - Math.max(ms(a.start), ms(b.start)));

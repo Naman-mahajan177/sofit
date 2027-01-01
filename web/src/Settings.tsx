@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 
 import { checkKey, chooseModel, keyProblem, modelOf, PROVIDERS, type Provider, wake } from '@/ai/providers';
 import { addDays, ageFrom, today } from '@/lib/date';
-import { buildExport } from '@/lib/export';
+import { buildExport, XLSX_TYPE } from '@/lib/export';
+import { toBase64 } from '@/lib/xlsx';
 import { getSecret, setSecret } from '@/lib/secrets';
 import { recomputeScores } from '@/scores/compute';
 import { maxHeartRate } from '@/scores/strain';
@@ -65,15 +66,30 @@ export function ProfileForm({ initial, onSave, label }: { initial: Profile | nul
   );
 }
 
-export function Settings({ sample, look, onLook, onClose, onSync, onSignOut }: { sample: boolean; look: Look; onLook: (l: Look) => void; onClose: () => void; onSync: () => void; onSignOut: () => void }) {
+export function Settings({ sample, look, onLook, onClose, onSync, onSignOut }: { sample: boolean; look: Look; onLook: (l: Look) => void; onClose: () => void; onSync: () => Promise<string | null>; onSignOut: () => void }) {
   const { profile, settings, setProfile, updateSettings, bumpData } = useAppStore();
   const [saved, setSaved] = useState(false);
   const version = usePhone((p) => p.status?.version);
-  const download = () => {
-    if (PHONE) return void call('share', { title: 'Cirrus data', text: buildExport() });
+  const [fetching, setFetching] = useState(false);
+  const [told, setTold] = useState<string | null>(null);
+  const refetch = async () => {
+    setTold(null);
+    setFetching(true);
+    const problem = await onSync();
+    setFetching(false);
+    setTold(problem ?? `Done. 90 days fetched at ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.`);
+  };
+  const download = async () => {
+    setTold(null);
+    const { name, bytes } = buildExport(profile);
+    if (PHONE) {
+      const ok = await call('shareFile', { name, type: XLSX_TYPE, data: toBase64(bytes) }).catch(() => false);
+      if (!ok) setTold('Android couldn’t open the share sheet. Try again.');
+      return;
+    }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([buildExport()], { type: 'text/csv' }));
-    a.download = `cirrus-${today()}.csv`;
+    a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: XLSX_TYPE }));
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -138,8 +154,8 @@ export function Settings({ sample, look, onLook, onClose, onSync, onSignOut }: {
             </button>
             {!sample && (
               <>
-                <button className="pill soft" onClick={onSync}>
-                  Download the last 90 days again
+                <button className="pill soft" disabled={fetching} onClick={refetch}>
+                  {fetching ? 'Fetching 90 days' : 'Fetch 90 days from Google again'}
                 </button>
                 {PHONE && (
                   <>
@@ -156,6 +172,7 @@ export function Settings({ sample, look, onLook, onClose, onSync, onSignOut }: {
               </>
             )}
           </div>
+          <p className="told" role="status">{fetching ? 'This can take a minute. You can keep using the app.' : told}</p>
         </section>
         {!sample && !PHONE && <Account onSignOut={onSignOut} />}
     </Panel>

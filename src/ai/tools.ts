@@ -15,6 +15,7 @@ import { getAgeSummary, nightOf, parseDetails } from '@/scores/compute';
 import { fallAsleepMinutes } from '@/scores/sleep';
 import type { Profile } from '@/store/settings';
 import { getStoredDevice } from '@/sync/syncEngine';
+import { isPottering } from '@/workouts/merge';
 import { durationMin, sessionLoad } from '@/workouts/summary';
 
 import type { ToolDefinition } from './types';
@@ -162,7 +163,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
     case 'get_workouts': {
       const [from, to] = clampRange(args, 120);
       const notes = new Map(getNotes(1000).map((n) => [n.start, n]));
-      return getWorkoutsRange(from, to).map((w) => ({
+      return getWorkoutsRange(from, to).filter((w) => !isPottering(w)).map((w) => ({
         date: w.date,
         type: w.name ?? w.type,
         start: clock(w.start),

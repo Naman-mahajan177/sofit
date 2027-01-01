@@ -331,6 +331,7 @@ figcaption b { color: var(--ink); font-weight: 560; }
 .chart-dot { fill: var(--sheet); stroke: var(--tone); stroke-width: 2; }
 .chart-band { fill: var(--tone); opacity: 0.09; }
 .chart-now line { stroke: var(--ink); opacity: 0.4; } .chart-now circle { fill: var(--tone); stroke: var(--sheet); stroke-width: 3; }
+.told { min-height: 24px; margin-top: 14px; color: var(--soft); font-size: 15px; }
 .counted { color: var(--soft); margin-right: auto; }
 .trend footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px 40px; margin-top: 24px; }
 .facts.row { display: flex; flex-wrap: wrap; gap: 12px 44px; margin: 0; }
@@ -415,7 +416,7 @@ input, select, textarea { border: 0; border-radius: 14px; background: var(--well
   .hero { grid-template-columns: 1fr; gap: 20px; padding-top: 14px; }
   .gauge { justify-self: start; gap: 18px; }
   .gauge .mark { width: min(54vw, 250px); margin-left: -6px; } .pulse { left: calc(min(54vw, 250px) / 2 - 6px); } .gauge dl { gap: 10px; min-width: 0; } .gauge dd { font-size: 36px; } .pulse { font-size: 12.5px; }
-  .trends { grid-template-columns: 1fr; } .trend-list { display: flex; overflow-x: auto; margin: 0 -20px; padding: 2px 20px; scrollbar-width: none; } .trend-list button { white-space: nowrap; }
+  .trends { grid-template-columns: 1fr; } .trend-list { display: flex; overflow-x: auto; margin: 0 -20px; padding: 2px 40px 2px 20px; scrollbar-width: none; } .trend-list button { white-space: nowrap; }
   .stages { padding-left: 0; grid-template-columns: 1fr 1fr; }
   .workout { grid-template-columns: 1fr auto; } .trace { grid-column: 1 / -1; grid-row: 2; }
   .effort { display: grid; grid-template-columns: repeat(5, 1fr); } .effort legend { float: none; margin-bottom: 8px; } .effort button { width: 100%; height: 44px; border-radius: 14px; }
@@ -469,9 +470,9 @@ details { padding-bottom: 12px; } summary { min-height: 44px; display: flex; ali
 [data-phone] .top .dock button[aria-current] { background: #fff; color: #08162e; }
 [data-phone] .home::after { content: ''; position: fixed; z-index: 11; inset: auto 0 0; height: calc(var(--bar) + 44px); background: linear-gradient(transparent, var(--fade, var(--sheet)) 42%); pointer-events: none; opacity: 0; transition: opacity 0.16s; }
 [data-under] .home::after { opacity: 1; } [data-under='land'] { --fade: var(--land); }
-[data-typing] .dock, [data-typing] .home::after { display: none; }
+[data-typing] .dock, [data-typing] .home::after, .home:has(.ask.page:not([hidden]))::after { display: none; }
 @media (max-width: 380px) { [data-phone] .top .dock button { padding: 0 13px; } }
-[data-phone] .ground { padding: 0; } [data-phone] .sheet { margin: 0; border-radius: 26px 26px 0 0; padding: 34px 20px calc(var(--bar) + 26px); gap: 60px; }
+[data-phone] .ground { padding: 0; } [data-phone] .sheet { margin: 0; border-radius: 26px 26px 0 0; padding: 34px 20px calc(var(--bar) + 52px); gap: 60px; }
 [data-phone] .sheet.alone { min-height: calc(100vh - var(--top) - 43px); padding-top: 20px; }
 [data-phone] .band, [data-phone] .age.ready { gap: 34px; } [data-phone] .band-wide { gap: 20px; }
 [data-phone] .ridge-now .ridge-pulse { animation-iteration-count: 3; }
@@ -479,7 +480,7 @@ details { padding-bottom: 12px; } summary { min-height: 44px; display: flex; ali
 [data-covered] .sky .clouds { animation-play-state: paused; }
 [data-phone] .page { position: fixed; z-index: 9; inset: 0; width: auto; max-width: none; max-height: none; margin: 0; border-radius: 0; box-shadow: none; background: var(--sheet); overflow-y: auto; overscroll-behavior: contain; animation: appear 0.16s ease-out; }
 [data-phone] .page.ask { overflow: hidden; padding-top: var(--top); padding-bottom: var(--bar); } [data-phone] .page.ask > header { padding-left: 20px; } [data-phone] .ask-scroll { padding-left: 20px; padding-right: 20px; }
-[data-phone] .page .settings-inner { padding: calc(var(--top) + 16px) 20px calc(var(--bar) + 30px); }
+[data-phone] .page .settings-inner { padding: calc(var(--top) + 16px) 20px calc(var(--bar) + 52px); }
 [data-phone] .page.over { z-index: 11; animation: lift 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
 @keyframes appear { from { opacity: 0; } }
 @keyframes lift { from { transform: translateY(6%); opacity: 0; } }

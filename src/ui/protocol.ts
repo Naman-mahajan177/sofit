@@ -52,7 +52,8 @@ export type Calls = {
   deleteAlarm: (a: { id: string }) => { alarms: Alarm[] };
   saveBedtime: (a: BedtimeReminder) => { reminder: BedtimeReminder; allowed: boolean };
   openSettings: (a: { which: 'notifications' | 'alarms' | 'health' }) => Status;
-  share: (a: { title: string; text: string }) => null;
+  /** A file for another app. `data` is base64. False when nothing on the phone can take it. */
+  shareFile: (a: { name: string; type: string; data: string }) => boolean;
   confirm: (a: { title: string; text: string; yes: string; danger: boolean }) => boolean;
   erase: (a: null) => null;
 };
