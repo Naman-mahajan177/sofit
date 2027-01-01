@@ -1,0 +1,74 @@
+name: Build Cirrus
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  CI: "1"
+  EXPO_NO_TELEMETRY: "1"
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [release, selftest]
+    env:
+      # OAuth client IDs for installed apps are public, not secrets.
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: 139144317798-3nvgh3oj63ab4vnhro7m9am9nis8m8s0.apps.googleusercontent.com
+      EXPO_PUBLIC_SELFTEST: ${{ matrix.kind == 'selftest' && '1' || '' }}
+      ARCH: ${{ matrix.kind == 'selftest' && 'x86_64' || 'arm64-v8a,x86_64' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npx expo prebuild -p android --no-install
+      - working-directory: android
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=$ARCH --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk cirrus-${{ matrix.kind }}.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: "untested-${{ matrix.kind }}", path: "cirrus-${{ matrix.kind }}.apk", retention-days: 3 }
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { pattern: untested-*, merge-multiple: true }
+      - name: Get the version installed today
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/53020430066/artifacts" --jq '.artifacts[]|select(.name=="sofit-minify-false.apk").id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > old.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for f in old cirrus-release; do "$BT/apksigner" verify --print-certs $f.apk | grep SHA-256; done | sort -u | tee certs.txt
+          test "$(wc -l < certs.txt)" = 1
+      - name: Boot emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME=$HOME/avd PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          mkdir -p $ANDROID_AVD_HOME; echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          IMG="system-images;android-36;google_apis;x86_64"
+          yes 2>/dev/null | sdkmanager --install emulator platform-tools "$IMG" > /dev/null 2>&1
+          echo no | avdmanager create avd -n t -k "$IMG" -d pixel_7 --force > /dev/null 2>&1
+          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.log 2>&1 &
+          if ! timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'; then tail -40 emu.log; exit 1; fi
+          sleep 15
+      - run: python3 -u scripts/emulator_test.py release old.apk cirrus-release.apk
+      - run: adb uninstall com.sofit.app; python3 -u scripts/emulator_test.py selftest cirrus-selftest.apk
+      - name: Join screenshots
+        if: always()
+        run: sudo apt-get install -y -q imagemagick > /dev/null; montage [1-6]-*.png -resize 360x -geometry +8+8 -tile 6x screens.png || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { path: screens.png, archive: false }
+      - run: mv cirrus-release.apk Cirrus.apk
+      - uses: actions/upload-artifact@v7
+        with: { path: Cirrus.apk, archive: false }
