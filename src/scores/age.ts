@@ -129,9 +129,9 @@ export function computeBioAge(i: AgeInputs): AgeResult {
   if (i.moderateMinPerWeek != null) {
     add({
       key: 'moderate',
-      label: 'Zone 1–3 time',
+      label: 'Zone 1 to 3 time',
       value: Math.round(i.moderateMinPerWeek),
-      unit: 'min/wk',
+      unit: 'min a week',
       target: `> ${AGE_NORMS.moderateTarget}`,
       years: clamp((AGE_NORMS.moderateTarget - i.moderateMinPerWeek) / AGE_NORMS.moderateTarget, -1.5, 1),
     });
@@ -139,9 +139,9 @@ export function computeBioAge(i: AgeInputs): AgeResult {
   if (i.vigorousMinPerWeek != null) {
     add({
       key: 'vigorous',
-      label: 'Zone 4–5 time',
+      label: 'Zone 4 to 5 time',
       value: Math.round(i.vigorousMinPerWeek),
-      unit: 'min/wk',
+      unit: 'min a week',
       target: `> ${AGE_NORMS.vigorousTarget}`,
       years: clamp((AGE_NORMS.vigorousTarget - i.vigorousMinPerWeek) / AGE_NORMS.vigorousTarget, -1.5, 1),
     });
@@ -161,6 +161,15 @@ export function computeBioAge(i: AgeInputs): AgeResult {
   const raw = factors.reduce((sum, f) => sum + f.years, 0);
   const offset = round(clamp(raw, -AGE_NORMS.maxOffset, AGE_NORMS.maxOffset), 1)!;
   return { chronological: i.age, bioAge: round(i.age + offset, 1)!, offset, factors };
+}
+
+/** Nights with the band before Cirrus Age is shown, and per period before a pace is. */
+export const AGE_MIN_NIGHTS = 7;
+export const PACE_MIN_NIGHTS = 14;
+
+/** Only the band, worn overnight, produces these. Phone step counts don't make a day count. */
+export function bandNights(rows: { hrv: number | null; resp: number | null; spo2: number | null }[]): number {
+  return rows.filter((r) => r.hrv != null || r.resp != null || r.spo2 != null).length;
 }
 
 /**

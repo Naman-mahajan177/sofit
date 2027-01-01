@@ -1,16 +1,20 @@
-import { getMainSleep, kvGet, kvSet } from '@/db/repo';
+import { getMainSleep, getScore, kvGet, kvSet } from '@/db/repo';
 import { today } from '@/lib/date';
-import { getSecret, SecretKeys } from '@/lib/secrets';
 import type { Profile, Settings } from '@/store/settings';
 
-import { runAgent } from './openrouter';
-import { coachSystemPrompt, MORNING_BRIEF_PROMPT } from './prompts';
+import { runAgent } from './agent';
+import { coachSystemPrompt, morningBriefPrompt } from './prompts';
+import { getAi } from './providers';
+import { dropUnscoredRecovery } from './text';
 import { runTool, TOOL_DEFINITIONS } from './tools';
 
 export type Brief = { date: string; text: string; at: number };
 
+// Renamed when the brief's rules change, so a brief written under the old ones isn't shown.
+const key = (date: string) => `brief2:${date}`;
+
 export function getCachedBrief(date = today()): Brief | null {
-  return kvGet<Brief | null>(`brief:${date}`, null);
+  return kvGet<Brief | null>(key(date), null);
 }
 
 /**
@@ -23,21 +27,21 @@ export async function ensureMorningBrief(profile: Profile, settings: Settings, f
   if (cached && !force) return cached;
   if (!settings.morningBrief && !force) return null;
   if (!getMainSleep(date)) return null;
-  const apiKey = await getSecret(SecretKeys.openRouterKey);
-  if (!apiKey) return null;
+  const ai = await getAi(settings);
+  if (!ai) return null;
+  const scored = getScore(date)?.recovery != null;
 
   const text = await runAgent({
-    apiKey,
-    model: settings.aiModel,
+    ...ai,
     messages: [
       { role: 'system', content: coachSystemPrompt(profile) },
-      { role: 'user', content: MORNING_BRIEF_PROMPT },
+      { role: 'user', content: morningBriefPrompt(scored) },
     ],
     tools: TOOL_DEFINITIONS,
     runTool: (name, args) => runTool(name, args, profile),
     maxRounds: 3,
   });
-  const brief: Brief = { date, text: text.trim(), at: Date.now() };
-  kvSet(`brief:${date}`, brief);
+  const brief: Brief = { date, text: scored ? text.trim() : dropUnscoredRecovery(text), at: Date.now() };
+  kvSet(key(date), brief);
   return brief;
 }

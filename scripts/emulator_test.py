@@ -35,6 +35,19 @@ def tap(n):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
     adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
 
+def swipe(down=True):
+    y = ('1800', '900') if down else ('900', '1800')
+    adb('shell', 'input', 'swipe', '500', y[0], '500', y[1], '400'); time.sleep(1.5)
+
+def scroll_to(text, down=True):
+    for _ in range(10):
+        for n in nodes():
+            if re.search(text, n.get('text') or '', re.I):
+                swipe(down) if int(re.findall(r'\d+', n.get('bounds'))[3]) > 2000 else None
+                return find(text)
+        swipe(down)
+    return find(text, tries=1)
+
 def launch():
     adb('shell', 'monkey', '-p', PKG, '-c', 'android.intent.category.LAUNCHER', '1')
 
@@ -61,28 +74,63 @@ if mode == 'release':
     adb('uninstall', PKG); clear_logs(); adb('install', new); launch(); time.sleep(25); alive('fresh install starts')
 else:
     clear_logs(); adb('install', sys.argv[2])
-    adb('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS')
-    launch(); find('How recovered do you feel'); shot('2-overview'); alive('overview with data')
-    tap(find(r'^4$')); time.sleep(3); shot('3-after-rating')
+    # Notifications are still blocked here, as on a phone where the permission was refused.
+    launch(); find('How recovered do you feel'); find('blocking notifications'); shot('2-overview-blocked'); alive('overview with data')
+    print('PASS: says so when notifications are blocked')
+    tap(find('^4 of 5$')); time.sleep(3); shot('3-after-rating')
     if any('Rate how you feel' in (n.get('text') or '') for n in nodes()):
         raise SystemExit('FAIL: recovery still hidden after rating')
     print('PASS: rating reveals recovery')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(2)
+    adb('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS')
+    launch(); time.sleep(8)
+    if any('blocking notifications' in (n.get('text') or '') for n in nodes()):
+        raise SystemExit('FAIL: still says blocked after notifications were allowed')
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(3)
     adb('shell', 'am', 'kill', PKG); time.sleep(3)
     print('process after kill:', adb('shell', 'pidof', PKG, check=False).strip() or 'gone')
     adb('shell', 'cmd', 'statusbar', 'expand-notifications'); time.sleep(3); shot('4-message')
-    print('MESSAGE:', find('Upper Body: .* strain').get('text'))
+    print('MESSAGE (held back while blocked, sent once allowed):', find('Upper Body: .* strain').get('text'))
     try:
         hard = find('^hard$', tries=2)
     except SystemExit:
         tap(find('expand')); time.sleep(2); hard = find('^hard$')
     tap(hard); time.sleep(20); shot('5-strain')
-    find('Day strain'); adb('shell', 'input', 'swipe', '500', '1900', '500', '300', '300'); time.sleep(1)
-    adb('shell', 'input', 'swipe', '500', '1900', '500', '900', '300'); time.sleep(2); shot('6-effort')
-    print('SAVED:', find('Effort 9/10').get('text')); alive('effort button after the app was closed')
+    find('Day strain')
+    print('SAVED:', scroll_to('Effort 9/10').get('text')); shot('5-effort')
+    scroll_to('^HIIT$', down=False); find('How hard was it'); shot('5-hiit'); alive('effort button after the app was closed')
+    print('PASS: a HIIT session can be rated too')
+
+    # The HIIT message was scheduled for later and has to survive the app being closed.
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); time.sleep(2); adb('shell', 'am', 'kill', PKG)
+    adb('shell', 'cmd', 'statusbar', 'expand-notifications')
+    print('SCHEDULED MESSAGE:', find('HIIT: .* strain', tries=120).get('text')); shot('4-scheduled')
+    adb('shell', 'cmd', 'statusbar', 'collapse')
+
     adb('shell', 'am', 'force-stop', PKG); launch(); time.sleep(15)
     count = adb('shell', 'dumpsys', 'notification', '--noredact').count('Upper Body: ')
     print('message copies after restart:', count)
     if count:
         raise SystemExit('FAIL: the same workout was announced twice')
     print('PASS: each workout is announced once')
+
+    swipe(); shot('6-a-overview-lower')
+    for tab, expected in [('Sleep', 'Time asleep'), ('Age', 'Cirrus Age'), ('Coach', 'looks up your own numbers')]:
+        tap(find(f'^{tab}$')); find(expected); time.sleep(1); shot(f'6-b-{tab.lower()}')
+        if tab != 'Coach':
+            swipe(); shot(f'6-b-{tab.lower()}-lower')
+    tap(find('Why is my recovery')); print('REFUSED KEY:', find('accept your key').get('text')); shot('6-c-coach-key')
+    adb('shell', 'svc', 'wifi', 'disable'); adb('shell', 'svc', 'data', 'disable'); time.sleep(4)
+    tap(find('Ask again')); print('OFFLINE:', find('reach OpenRouter').get('text')); shot('6-c-coach-offline')
+    adb('shell', 'svc', 'wifi', 'enable'); adb('shell', 'svc', 'data', 'enable')
+
+    tap(find('^Overview$')); time.sleep(1); swipe(False); swipe(False)
+    tap(find('^Settings$')); find('AI coach'); time.sleep(1); shot('6-d-settings')
+    tap(find('^Gemini$')); find('Gemini key'); shot('6-d-gemini')
+    tap(scroll_to('Send a test message')); find('Check your notifications'); shot('6-d-messages')
+    if 'workout messages work' not in adb('shell', 'dumpsys', 'notification', '--noredact'):
+        raise SystemExit('FAIL: test message not delivered')
+    print('PASS: test message delivered')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); time.sleep(2)
+    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.3'); time.sleep(6)
+    launch(); find('Overview'); time.sleep(3); shot('6-e-large-text'); alive('every screen')

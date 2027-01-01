@@ -9,11 +9,13 @@ import {
 import type { SleepStage } from '@/db/types';
 import { addDays, ageFrom, daysBetween, parseIsoDate, today } from '@/lib/date';
 import { round } from '@/lib/stats';
+import { AGE_MIN_NIGHTS } from '@/scores/age';
 import { getAgeSummary, parseDetails } from '@/scores/compute';
+import { fallAsleepMinutes } from '@/scores/sleep';
 import type { Profile } from '@/store/settings';
 import { getStoredDevice } from '@/sync/syncEngine';
 
-import type { ToolDefinition } from './openrouter';
+import type { ToolDefinition } from './types';
 
 const range = {
   type: 'object',
@@ -114,6 +116,8 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
           skin_temp_dev_c:
             d.temp_nightly != null && d.temp_baseline != null ? round(d.temp_nightly - d.temp_baseline, 2) : null,
           vo2max: round(d.vo2max, 1),
+          // Today's totals are still counting up.
+          day_complete: d.date < today(),
           steps: d.steps,
           calories: round(d.calories),
           azm: { fat_burn: d.azm_fat, cardio: d.azm_cardio, peak: d.azm_peak },
@@ -131,7 +135,7 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
         asleep_min: s.minutes_asleep,
         awake_min: s.minutes_awake,
         in_bed_min: s.minutes_in_period,
-        latency_min: s.latency,
+        latency_min: fallAsleepMinutes(s.start, s.stages_json ? (JSON.parse(s.stages_json) as SleepStage[]) : [], s.latency),
         deep_min: s.deep,
         light_min: s.light,
         rem_min: s.rem,
@@ -181,8 +185,12 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
       }
       return { date, minutes_recorded: minutes.length, hours };
     }
-    case 'get_bio_age':
-      return getAgeSummary(profile);
+    case 'get_bio_age': {
+      const age = getAgeSummary(profile);
+      // Without this the model would happily explain a number the app itself refuses to show.
+      if (!age.ready) return { available: false, nights_with_band: age.nights, nights_needed: AGE_MIN_NIGHTS };
+      return age;
+    }
     case 'get_alerts_and_device':
       return {
         device: getStoredDevice(),

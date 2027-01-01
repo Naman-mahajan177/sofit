@@ -10,10 +10,10 @@ import {
 } from '@/db/repo';
 import type { ScoreDetails } from '@/db/types';
 import { addDays, ageFrom, daysBetween, parseIsoDate, today } from '@/lib/date';
-import { mean, present } from '@/lib/stats';
+import { mean, MIN_BASELINE, present } from '@/lib/stats';
 import type { Profile } from '@/store/settings';
 
-import { type AgeResult, computeBioAge, paceOfAging } from './age';
+import { AGE_MIN_NIGHTS, type AgeResult, bandNights, computeBioAge, PACE_MIN_NIGHTS, paceOfAging } from './age';
 import { computeRecovery } from './recovery';
 import { sleepConsistency, sleepDebt, sleepEfficiency, sleepNeed, sleepPerformance } from './sleep';
 import { effectiveMaxHr, estimateTrimpFromDaily, strainFromTrimp, trimpFromMinutes } from './strain';
@@ -58,7 +58,7 @@ function computeSleepFor(date: string, profile: Profile) {
   const napMin = naps.reduce((sum, s) => sum + (s.minutes_asleep ?? 0), 0);
   const need = sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: prevStrain, debtMin: debt, napMin });
   const asleep = main?.minutes_asleep ?? null;
-  const recent = getSleepRange(addDays(date, -3), date);
+  const recent = getSleepRange(addDays(date, -6), date);
   return {
     performance: sleepPerformance(asleep, need),
     need,
@@ -67,7 +67,7 @@ function computeSleepFor(date: string, profile: Profile) {
       need,
       debt,
       efficiency: sleepEfficiency(asleep, main?.minutes_in_period ?? null),
-      consistency: sleepConsistency(recent),
+      consistency: sleepConsistency(recent, MIN_BASELINE),
     },
   };
 }
@@ -119,13 +119,15 @@ export function parseDetails(json: string | null | undefined): ScoreDetails {
 
 // ---- biological age ----
 
-type AgeWindow = { result: AgeResult; daysWithData: number };
+type AgeWindow = { result: AgeResult; nights: number };
 
 function ageForWindow(end: string, days: number, profile: Profile): AgeWindow {
   const start = addDays(end, -(days - 1));
   const rows = getDailyRange(start, end);
+  // Today is still filling up, so it would drag every daily total down.
+  const fullDays = rows.filter((r) => r.date < today());
   const nights = getSleepRange(start, end);
-  const azmDays = rows.filter((r) => r.azm_fat != null || r.azm_cardio != null || r.azm_peak != null);
+  const azmDays = fullDays.filter((r) => r.azm_fat != null || r.azm_cardio != null || r.azm_peak != null);
   const perWeek = (sum: number) => (azmDays.length ? (sum / azmDays.length) * 7 : null);
   const heightM = profile.heightCm / 100;
   const sleepMinutes = present(nights.map((n) => n.minutes_asleep));
@@ -137,22 +139,34 @@ function ageForWindow(end: string, days: number, profile: Profile): AgeWindow {
     rhr: mean(rows.map((r) => r.rhr)),
     hrv: mean(rows.map((r) => r.hrv)),
     sleepHours: sleepMinutes.length ? mean(sleepMinutes)! / 60 : null,
-    sleepConsistency: sleepConsistency(nights),
-    stepsPerDay: mean(rows.map((r) => r.steps)),
+    sleepConsistency: sleepConsistency(nights, AGE_MIN_NIGHTS),
+    stepsPerDay: mean(fullDays.map((r) => r.steps)),
     moderateMinPerWeek: perWeek(azmDays.reduce((s, r) => s + (r.azm_fat ?? 0), 0)),
     vigorousMinPerWeek: perWeek(azmDays.reduce((s, r) => s + ((r.azm_cardio ?? 0) + (r.azm_peak ?? 0)) / 2, 0)),
     bmi: heightM > 0 && profile.weightKg > 0 ? profile.weightKg / (heightM * heightM) : null,
   });
-  const daysWithData = rows.filter((r) => r.rhr != null || r.steps != null).length;
-  return { result, daysWithData };
+  return { result, nights: bandNights(rows) };
 }
 
-export type AgeSummary = AgeResult & { pace: number | null; daysWithData: number };
+export type AgeSummary = AgeResult & { pace: number | null; nights: number; ready: boolean };
 
 /** Cirrus Age from the last 30 days, with pace of aging against the six months before that. */
 export function getAgeSummary(profile: Profile, end = today()): AgeSummary {
   const recent = ageForWindow(end, 30, profile);
   const prior = ageForWindow(addDays(end, -30), 180, profile);
-  const pace = prior.daysWithData >= 14 ? paceOfAging(recent.result.offset, prior.result.offset) : null;
-  return { ...recent.result, pace, daysWithData: recent.daysWithData };
+  const comparable = recent.nights >= PACE_MIN_NIGHTS && prior.nights >= PACE_MIN_NIGHTS;
+  return {
+    ...recent.result,
+    pace: comparable ? paceOfAging(recent.result.offset, prior.result.offset) : null,
+    nights: recent.nights,
+    ready: recent.nights >= AGE_MIN_NIGHTS,
+  };
+}
+
+/** Sleep debt once the night that ended on `date` is counted, i.e. what is owed that evening. */
+export function sleepDebtAfter(date: string, profile: Profile): number {
+  return sleepDebt(
+    profile.sleepBaselineMin,
+    [0, 1, 2].map((i) => getMainSleep(addDays(date, -i))?.minutes_asleep ?? null),
+  );
 }

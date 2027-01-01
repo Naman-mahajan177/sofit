@@ -1,3 +1,4 @@
+import type { SleepStage } from '@/db/types';
 import { minutesOfDay } from '@/lib/date';
 import { circularMinuteStdDev, clamp } from '@/lib/stats';
 
@@ -35,11 +36,24 @@ export function sleepEfficiency(asleepMin: number | null, inPeriodMin: number | 
  * Consistency from the spread of bed and wake times across recent nights.
  * A 15-minute standard deviation scores 100; an hour scores about 46.
  */
-export function sleepConsistency(nights: { start: string; end: string }[]): number | null {
-  if (nights.length < 3) return null;
+export function sleepConsistency(nights: { start: string; end: string }[], minNights = 3): number | null {
+  if (nights.length < minNights) return null;
   const sdBed = circularMinuteStdDev(nights.map((n) => minutesOfDay(n.start)));
   const sdWake = circularMinuteStdDev(nights.map((n) => minutesOfDay(n.end)));
   if (sdBed == null || sdWake == null) return null;
   const sd = (sdBed + sdWake) / 2;
   return Math.round(clamp(100 - (sd - 15) * 1.2, 0, 100));
+}
+
+/**
+ * Minutes to fall asleep. Google often reports 0 even when the night opens with an awake block,
+ * so that block is measured instead.
+ */
+export function fallAsleepMinutes(start: string, stages: SleepStage[], reported: number | null): number | null {
+  if (reported) return reported;
+  const first = [...stages]
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+    .find((s) => s.type !== 'AWAKE' && s.type !== 'RESTLESS');
+  if (!first) return reported;
+  return Math.max(0, Math.round((new Date(first.start).getTime() - new Date(start).getTime()) / 60_000));
 }

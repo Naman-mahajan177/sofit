@@ -28,16 +28,23 @@ export type AlertSettings = {
 };
 
 export type Settings = {
+  aiProvider: 'openrouter' | 'gemini';
+  /** OpenRouter model. */
   aiModel: string;
+  geminiModel: string;
   morningBrief: boolean;
   workoutMessages: boolean;
   alerts: AlertSettings;
 };
 
-export const DEFAULT_MODEL = 'z-ai/glm-5.3-flash';
+export const DEFAULT_MODEL = 'z-ai/glm-5.3:free';
+/** The paid default of earlier versions. */
+const OLD_DEFAULT_MODEL = 'z-ai/glm-5.3-flash';
 
 export const DEFAULT_SETTINGS: Settings = {
+  aiProvider: 'openrouter',
   aiModel: DEFAULT_MODEL,
+  geminiModel: 'gemini-3.5-flash-lite',
   morningBrief: true,
   workoutMessages: true,
   alerts: {
@@ -58,6 +65,8 @@ export function loadProfile(): Profile | null {
 
 export function loadSettings(): Settings {
   const saved = kvGet<Partial<Settings>>('settings', {});
+  // Settings saved before there was a provider choice: move off the paid default once.
+  if (!saved.aiProvider && saved.aiModel === OLD_DEFAULT_MODEL) saved.aiModel = DEFAULT_MODEL;
   return { ...DEFAULT_SETTINGS, ...saved, alerts: { ...DEFAULT_SETTINGS.alerts, ...saved.alerts } };
 }
 

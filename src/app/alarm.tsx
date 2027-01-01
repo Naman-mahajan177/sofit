@@ -1,7 +1,6 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Notifications from 'expo-notifications';
 import { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 
 import {
   type Alarm,
@@ -15,13 +14,14 @@ import {
   suggestedBedtime,
   tonightSleepNeed,
 } from '@/alarm/alarms';
-import { Button, Card, Chip, IconButton, Row, SectionHeader, Screen, T } from '@/components/ui';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Press } from '@/components/press';
+import { Button, Card, IconButton, Notice, Row, SectionHeader, Screen, T, TextButton, Toggle } from '@/components/ui';
+import { Colors, Radius, Spacing, Touch } from '@/constants/theme';
 import { formatClock, formatDuration } from '@/lib/date';
 import { ensureNotificationPermission } from '@/lib/notifications';
 import { useAppStore } from '@/store/settings';
 
-const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** Next enabled alarm's wake time in minutes of day, or 7:00 by default. */
 function nextWakeMinutes(alarms: Alarm[]): number {
@@ -76,13 +76,13 @@ export default function AlarmScreen() {
   };
 
   return (
-    <Screen>
+    <Screen header>
       <Card style={{ gap: Spacing.sm }}>
-        <T variant="label">Tonight’s plan</T>
+        <T variant="heading">Tonight’s plan</T>
         <Row style={{ justifyContent: 'space-between' }}>
           <View>
             <T variant="caption">Go to bed by</T>
-            <T variant="title" color={Colors.sleep}>
+            <T variant="title">
               {formatClock(bedtime)}
             </T>
           </View>
@@ -93,23 +93,21 @@ export default function AlarmScreen() {
         </Row>
         <T variant="caption">
           Sleep need {formatDuration(plan.need)}
-          {plan.debt ? ` (includes ${formatDuration(Math.round(plan.debt / 3))} of debt repayment)` : ''}
+          {plan.debt ? ` (${formatDuration(Math.round(plan.debt / 3))} of it pays back sleep debt)` : ''}
           {plan.strain != null && plan.strain > 8 ? `, raised for today’s strain of ${plan.strain.toFixed(1)}` : ''}. Allows 15 min to fall asleep.
         </T>
         <Row style={{ justifyContent: 'space-between', marginTop: Spacing.xs }}>
           <T variant="body">Remind me 30 min before</T>
-          <Switch value={reminder.enabled} onValueChange={setBedtimeReminder} trackColor={{ true: Colors.sleep }} />
+          <Toggle label="Remind me 30 minutes before bed" value={reminder.enabled} onChange={setBedtimeReminder} />
         </Row>
         {reminder.enabled && (
-          <T variant="caption">Daily reminder at {formatClock(reminder.hour * 60 + reminder.minute)}. Toggle again to update it to tonight’s plan.</T>
+          <T variant="caption">Daily reminder at {formatClock(reminder.hour * 60 + reminder.minute)}. Turn it off and on again to match tonight’s plan.</T>
         )}
       </Card>
 
       {!exactOk && (
-        <Card style={{ borderColor: Colors.recoveryMid, gap: Spacing.sm }}>
-          <T variant="body" color={Colors.recoveryMid}>
-            Android is delaying alarms. Allow “Alarms & reminders” for Cirrus so they ring on time.
-          </T>
+        <Card style={{ gap: Spacing.sm }}>
+          <Notice text="Android is delaying alarms. Allow “Alarms & reminders” for Cirrus so they ring on time." />
           <Button
             title="Open setting"
             kind="secondary"
@@ -124,7 +122,7 @@ export default function AlarmScreen() {
         </Card>
       )}
 
-      <SectionHeader title="Phone alarms" right={<IconButton icon="add" size={20} onPress={() => setEditing(newAlarm())} />} />
+      <SectionHeader title="Phone alarms" right={<IconButton icon="add" label="Add an alarm" onPress={() => setEditing(newAlarm())} />} />
       {alarms.length === 0 && !editing && (
         <Card>
           <T variant="caption">No alarms yet. Tap + to add one. It starts at your planned wake time.</T>
@@ -132,17 +130,17 @@ export default function AlarmScreen() {
       )}
       {alarms.map((a) =>
         editing?.id === a.id ? null : (
-          <Card key={a.id} onPress={() => setEditing(a)}>
+          <Card key={a.id}>
             <Row style={{ justifyContent: 'space-between' }}>
-              <View>
+              <Press onPress={() => setEditing(a)} label={`Edit the ${formatClock(a.hour * 60 + a.minute)} alarm`} style={{ flex: 1 }}>
                 <T variant="title" color={a.enabled ? Colors.text : Colors.textMuted}>
                   {formatClock(a.hour * 60 + a.minute)}
                 </T>
                 <T variant="caption">
-                  {a.label} · {a.weekdays.length ? (a.weekdays.length === 7 ? 'Every day' : a.weekdays.map((d) => WEEKDAYS[d - 1]).join(' ')) : 'Once'}
+                  {a.label}, {a.weekdays.length ? (a.weekdays.length === 7 ? 'every day' : a.weekdays.map((d) => WEEKDAYS[d - 1].slice(0, 3)).join(', ')) : 'once'}
                 </T>
-              </View>
-              <Switch value={a.enabled} onValueChange={(enabled) => persist({ ...a, enabled })} trackColor={{ true: Colors.recoveryHigh }} />
+              </Press>
+              <Toggle label={`${formatClock(a.hour * 60 + a.minute)} alarm`} value={a.enabled} onChange={(enabled) => persist({ ...a, enabled })} />
             </Row>
           </Card>
         ),
@@ -195,23 +193,30 @@ function AlarmEditor({
     setA({ ...a, weekdays: a.weekdays.includes(d) ? a.weekdays.filter((x) => x !== d) : [...a.weekdays, d].sort() });
 
   return (
-    <Card style={{ gap: Spacing.md, borderColor: Colors.textMuted }}>
-      <Row style={{ justifyContent: 'center', gap: Spacing.md }}>
-        <Stepper label="−1h" onPress={() => shift(-60)} />
-        <Stepper label="−5" onPress={() => shift(-5)} />
-        <T variant="title" style={{ minWidth: 120, textAlign: 'center' }}>
+    <Card style={{ gap: Spacing.md, borderWidth: 1, borderColor: Colors.outline }}>
+      <Row style={{ justifyContent: 'center' }}>
+        <Stepper label="−1h" a11y="One hour earlier" onPress={() => shift(-60)} />
+        <Stepper label="−5m" a11y="5 minutes earlier" onPress={() => shift(-5)} />
+        <T variant="title" numberOfLines={1} adjustsFontSizeToFit style={{ flex: 1, textAlign: 'center' }}>
           {formatClock(a.hour * 60 + a.minute)}
         </T>
-        <Stepper label="+5" onPress={() => shift(5)} />
-        <Stepper label="+1h" onPress={() => shift(60)} />
+        <Stepper label="+5m" a11y="5 minutes later" onPress={() => shift(5)} />
+        <Stepper label="+1h" a11y="One hour later" onPress={() => shift(60)} />
       </Row>
-      <Row style={{ justifyContent: 'center' }}>
-        {WEEKDAYS.map((d, i) => (
-          <Chip key={i} label={d} active={a.weekdays.includes(i + 1)} onPress={() => toggleDay(i + 1)} />
-        ))}
+      <Row gap={4}>
+        {WEEKDAYS.map((d, i) => {
+          const on = a.weekdays.includes(i + 1);
+          return (
+            <Press key={d} haptic label={d} state={{ selected: on }} onPress={() => toggleDay(i + 1)} style={[styles.day, on && styles.dayOn]}>
+              <T variant="label" color={on ? Colors.background : Colors.text}>
+                {d[0]}
+              </T>
+            </Press>
+          );
+        })}
       </Row>
       <T variant="caption" style={{ textAlign: 'center' }}>
-        {a.weekdays.length ? 'Repeats on selected days' : 'No days selected: rings once'}
+        {a.weekdays.length ? 'Repeats on selected days' : 'No days selected, so it rings once'}
       </T>
       <Row>
         <View style={{ flex: 1 }}>
@@ -222,34 +227,40 @@ function AlarmEditor({
         </View>
       </Row>
       {alarm.notificationIds.length > 0 || loadAlarms().some((x) => x.id === alarm.id) ? (
-        <Pressable onPress={onDelete} style={{ alignSelf: 'center' }}>
-          <Row gap={4}>
-            <Ionicons name="trash-outline" size={14} color={Colors.danger} />
-            <T variant="caption" color={Colors.danger}>
-              Delete alarm
-            </T>
-          </Row>
-        </Pressable>
+        <View style={{ alignItems: 'center' }}>
+          <TextButton title="Delete alarm" color={Colors.danger} onPress={onDelete} />
+        </View>
       ) : null}
     </Card>
   );
 }
 
-function Stepper({ label, onPress }: { label: string; onPress: () => void }) {
+function Stepper({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.stepper, pressed && { opacity: 0.6 }]}>
-      <T variant="caption" color={Colors.text} style={{ fontWeight: '700' }}>
+    <Press onPress={onPress} label={a11y} haptic style={styles.stepper}>
+      <T variant="label" color={Colors.text}>
         {label}
       </T>
-    </Pressable>
+    </Press>
   );
 }
 
 const styles = StyleSheet.create({
   stepper: {
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    borderRadius: Radius.sm,
+    minWidth: Touch,
+    minHeight: Touch,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.md,
     backgroundColor: Colors.cardRaised,
   },
+  day: {
+    flex: 1,
+    minHeight: Touch,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+    backgroundColor: Colors.cardRaised,
+  },
+  dayOn: { backgroundColor: Colors.text },
 });

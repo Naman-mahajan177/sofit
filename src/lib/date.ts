@@ -62,7 +62,7 @@ export function formatClock(minutes: number): string {
 }
 
 export function formatDuration(minutes: number | null | undefined): string {
-  if (minutes == null || !isFinite(minutes)) return '—';
+  if (minutes == null || !isFinite(minutes)) return '–';
   const m = Math.round(minutes);
   const h = Math.floor(m / 60);
   return h > 0 ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;

@@ -14,12 +14,12 @@ import {
 } from '@/db/repo';
 import type { WorkoutRow } from '@/db/types';
 import { addDays, today } from '@/lib/date';
-import { Channels, WORKOUT_CATEGORY } from '@/lib/notifications';
+import { Channels, configureNotifications, notificationsBlocked, WORKOUT_CATEGORY } from '@/lib/notifications';
 import { effectiveMaxHr } from '@/scores/strain';
 import { loadProfile, loadSettings, type Profile } from '@/store/settings';
 
 import { isStrength, overlapMs } from './merge';
-import { composeMessage, decide, MESSAGE_DELAY_MIN, type WorkoutStrain, workoutStrain } from './summary';
+import { composeMessage, decide, MESSAGE_DELAY_MIN, workoutName, type WorkoutStrain, workoutStrain } from './summary';
 
 type Sent = { start: string; end: string };
 
@@ -32,6 +32,24 @@ export function strainForWorkout(w: WorkoutRow, profile: Profile): WorkoutStrain
     maxHr: effectiveMaxHr(profile),
     sex: profile.sex,
   });
+}
+
+/** What happened to the latest workout's message, shown in Settings. */
+export type MessageStatus = { workout: string; state: 'sent' | 'scheduled' | 'waiting' | 'blocked'; at: number };
+
+export function getMessageStatus(): MessageStatus | null {
+  return kvGet<MessageStatus | null>('workouts:status', null);
+}
+
+/** Posts an example so the user can see that messages get through. False when Android is blocking them. */
+export async function sendTestMessage(): Promise<boolean> {
+  await configureNotifications();
+  if (await notificationsBlocked(Channels.workouts)) return false;
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'Test: workout messages work', body: 'After a workout you’ll see its strain here, with a question about how hard it was.' },
+    trigger: Platform.OS === 'android' ? { channelId: Channels.workouts } : null,
+  });
+  return true;
 }
 
 let checking: Promise<number> | null = null;
@@ -50,11 +68,28 @@ async function run(now: number): Promise<number> {
   // Overlap rather than id: the same session can change id or times once another app's copy arrives.
   const sent = kvGet<Sent[]>('workouts:messaged', []);
   let count = 0;
+  let blocked: boolean | null = null;
+  const report = (w: WorkoutRow, state: MessageStatus['state'], at = now) =>
+    kvSet('workouts:status', { workout: workoutName(w), state, at } satisfies MessageStatus);
   for (const w of getWorkoutsRange(addDays(today(), -1), today())) {
     if (sent.some((s) => overlapMs(s, w) > 0)) continue;
     const strain = strainForWorkout(w, profile);
     const decision = decide(w, strain, now);
-    if (decision === 'ignore' || decision === 'wait') continue;
+    if (decision === 'ignore') continue;
+    if (decision === 'wait') {
+      report(w, 'waiting');
+      continue;
+    }
+    // Android drops blocked messages without an error. Leaving the workout unmarked means it is
+    // announced as soon as messages are allowed again.
+    if (blocked == null) {
+      await configureNotifications();
+      blocked = await notificationsBlocked(Channels.workouts);
+    }
+    if (blocked) {
+      report(w, 'blocked');
+      continue;
+    }
 
     const usable = decision === 'send-without-hr' ? null : strain;
     const notes = getNotes();
@@ -87,6 +122,7 @@ async function run(now: number): Promise<number> {
     // Recorded only after it was handed to the system, so a failure is retried on the next sync.
     sent.push({ start: w.start, end: w.end });
     kvSet('workouts:messaged', sent.slice(-40));
+    report(w, decision === 'schedule' ? 'scheduled' : 'sent', decision === 'schedule' ? sendAt : now);
     saveNote(w.start, { strain: usable?.strain ?? null, strength: isStrength(w) ? 1 : 0 });
     count++;
   }

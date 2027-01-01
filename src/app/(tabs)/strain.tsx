@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useState } from 'react';
 import { View } from 'react-native';
 
 import { BarChart, LineChart, StackBar } from '@/components/charts';
 import { Ring } from '@/components/ring';
-import { Card, Chip, Row, SectionHeader, Screen, T } from '@/components/ui';
+import { Card, Choices, Row, SectionHeader, Screen, T, TextButton } from '@/components/ui';
 import { DateNav, StatTile, TileGrid } from '@/components/widgets';
 import { Colors, Spacing } from '@/constants/theme';
 import { getDaily, getHrMinutes, getNotes, getScore, getScoresRange, getWorkoutsRange, saveNote } from '@/db/repo';
@@ -11,17 +12,15 @@ import { addDays, formatClock, formatDuration, minutesOfDay, parseIsoDate, short
 import { useData, useSync } from '@/lib/hooks';
 import { parseDetails } from '@/scores/compute';
 import { type Profile, useAppStore } from '@/store/settings';
-import { isStrength } from '@/workouts/merge';
+import { isStrength, isWalk } from '@/workouts/merge';
 import { strainForWorkout } from '@/workouts/postWorkout';
 import { sessionLoad, workoutName } from '@/workouts/summary';
 
-const ZONE_COLORS = ['#5B6B7F', '#21D4B4', '#0093E7', '#F5A524', '#FF4D5E'];
-const ZONE_NAMES = ['Z1 50–60%', 'Z2 60–70%', 'Z3 70–80%', 'Z4 80–90%', 'Z5 90%+'];
+const ZONE_NAMES = ['Zone 1, 50 to 60%', 'Zone 2, 60 to 70%', 'Zone 3, 70 to 80%', 'Zone 4, 80 to 90%', 'Zone 5, above 90%'];
 
 export default function StrainScreen() {
   const date = useAppStore((s) => s.selectedDate);
   const profile = useAppStore((s) => s.profile);
-  const bumpData = useAppStore((s) => s.bumpData);
   const { syncing, sync } = useSync();
 
   const data = useData(() => {
@@ -34,7 +33,7 @@ export default function StrainScreen() {
       const inBucket = minutes.filter((m) => m.ts >= t && m.ts < t + 300);
       const hour = Math.floor((t - start) / 3600);
       buckets.push({
-        label: (t - start) % (6 * 3600) === 0 ? `${hour}h` : '',
+        label: (t - start) % (6 * 3600) === 0 ? `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}` : '',
         value: inBucket.length ? inBucket.reduce((s, m) => s + m.bpm, 0) / inBucket.length : null,
       });
     }
@@ -72,10 +71,10 @@ export default function StrainScreen() {
           <T variant="heading">{strainLabel(strain)}</T>
           <T variant="caption">
             {details?.source === 'estimated'
-              ? 'Estimated from zone minutes and steps (minute-level heart rate covers only the last 14 days).'
+              ? 'Estimated from zone minutes and steps. Minute-by-minute heart rate is kept for 14 days.'
               : details
-                ? `From ${zoneTotal} minutes above 50% of max HR (${details.maxHr} bpm).`
-                : 'No activity data yet.'}
+                ? `From ${formatDuration(zoneTotal)} above half of your max heart rate (${details.maxHr} bpm).`
+                : 'No activity data for this day yet.'}
           </T>
         </View>
       </Card>
@@ -84,11 +83,11 @@ export default function StrainScreen() {
         <>
           <SectionHeader title="Heart-rate zones" />
           <Card style={{ gap: Spacing.sm }}>
-            <StackBar parts={details.zoneMinutes.map((v, i) => ({ value: v, color: ZONE_COLORS[i] }))} />
+            <StackBar parts={details.zoneMinutes.map((v, i) => ({ value: v, color: Colors.zones[i] }))} />
             {details.zoneMinutes.map((m, i) => (
               <Row key={i} style={{ justifyContent: 'space-between' }}>
                 <Row gap={6}>
-                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: ZONE_COLORS[i] }} />
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.zones[i] }} />
                   <T variant="caption">{ZONE_NAMES[i]}</T>
                 </Row>
                 <T variant="body">{formatDuration(m)}</T>
@@ -100,9 +99,16 @@ export default function StrainScreen() {
 
       {data.hr.length > 0 && (
         <>
-          <SectionHeader title="Heart rate" right={data.maxBpm ? <T variant="caption">max {Math.round(data.maxBpm)} bpm</T> : null} />
-          <Card>
-            <LineChart data={data.hr} color={Colors.danger} height={150} baseline={day?.rhr ?? null} />
+          <SectionHeader title="Heart rate" right={data.maxBpm ? <T variant="caption">Peak {Math.round(data.maxBpm)} bpm</T> : null} />
+          <Card style={{ gap: Spacing.sm }}>
+            <LineChart
+              data={data.hr}
+              color={Colors.heart}
+              height={150}
+              baseline={day?.rhr ?? null}
+              label={`Heart rate through the day${data.maxBpm ? `, peak ${Math.round(data.maxBpm)} beats per minute` : ''}`}
+            />
+            <T variant="caption">5-minute averages.{day?.rhr != null ? ` The dashed line is your resting rate, ${Math.round(day.rhr)} bpm.` : ''}</T>
           </Card>
         </>
       )}
@@ -112,9 +118,9 @@ export default function StrainScreen() {
         <StatTile label="Steps" value={day?.steps != null ? day.steps.toLocaleString() : '–'} metric="steps" />
         <StatTile label="Calories" value={day?.calories != null ? Math.round(day.calories).toLocaleString() : '–'} unit="kcal" metric="calories" />
         <StatTile label="Distance" value={day?.distance_m != null ? (day.distance_m / 1000).toFixed(1) : '–'} unit="km" />
-        <StatTile label="Fat burn" value={String(day?.azm_fat ?? '–')} unit="AZM" />
-        <StatTile label="Cardio" value={String(day?.azm_cardio ?? '–')} unit="AZM" />
-        <StatTile label="Peak" value={String(day?.azm_peak ?? '–')} unit="AZM" />
+        <StatTile label="Fat burn" value={String(day?.azm_fat ?? '–')} unit="min" />
+        <StatTile label="Cardio" value={String(day?.azm_cardio ?? '–')} unit="min" />
+        <StatTile label="Peak" value={String(day?.azm_peak ?? '–')} unit="min" />
       </TileGrid>
 
       <SectionHeader title="Workouts" />
@@ -123,57 +129,12 @@ export default function StrainScreen() {
           <T variant="caption">No workouts recorded on this day.</T>
         </Card>
       ) : (
-        data.workouts.map(({ w, hr, effort }) => (
-          <Card key={w.id} style={{ gap: 4 }}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Row>
-                <Ionicons name="fitness-outline" size={18} color={Colors.strain} />
-                <T variant="heading" style={{ fontSize: 15 }}>
-                  {workoutName(w)}
-                </T>
-              </Row>
-              <T variant="caption">
-                {w.source && w.source !== 'band' ? `${w.source} · ` : ''}
-                {formatClock(minutesOfDay(w.start))}
-              </T>
-            </Row>
-            <T variant="caption">
-              {formatDuration(w.duration_s != null ? w.duration_s / 60 : null)}
-              {hr ? ` · avg ${hr.avgHr}, peak ${hr.peakHr} bpm` : w.avg_hr ? ` · avg ${Math.round(w.avg_hr)} bpm` : ''}
-              {w.calories ? ` · ${Math.round(w.calories)} kcal` : ''}
-              {w.distance_m ? ` · ${(w.distance_m / 1000).toFixed(2)} km` : ''}
-              {w.azm ? ` · ${w.azm} AZM` : ''}
-            </T>
-            {hr?.complete ? (
-              <T variant="body">Workout strain {hr.strain.toFixed(1)}</T>
-            ) : (
-              <T variant="caption">No full heart rate for this session, so no workout strain.</T>
-            )}
-            {isStrength(w) && (
-              <View style={{ gap: 6, marginTop: 4 }}>
-                <T variant="label">{effort ? `Effort ${effort}/10 · load ${sessionLoad(effort, w)}` : 'How hard was it? (1–10)'}</T>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                    <Chip
-                      key={n}
-                      label={String(n)}
-                      active={n === effort}
-                      onPress={() => {
-                        saveNote(w.start, { effort: n, strength: 1, ...(hr?.complete ? { strain: hr.strain } : {}) });
-                        bumpData();
-                      }}
-                    />
-                  ))}
-                </View>
-              </View>
-            )}
-          </Card>
-        ))
+        data.workouts.map((x) => <WorkoutCard key={x.w.id} {...x} />)
       )}
 
       <SectionHeader title="Last 14 days" />
       <Card>
-        <BarChart data={data.chart} colors={Colors.strain} max={21} format={(v) => v.toFixed(0)} />
+        <BarChart data={data.chart} colors={Colors.strain} max={21} label="Strain by day" format={(v) => v.toFixed(0)} />
       </Card>
     </Screen>
   );
@@ -186,6 +147,69 @@ function workoutsFor(date: string, profile: Profile | null) {
     hr: profile ? strainForWorkout(w, profile) : null,
     effort: notes.find((n) => n.start === w.start)?.effort ?? null,
   }));
+}
+
+type WorkoutItem = ReturnType<typeof workoutsFor>[number];
+
+function WorkoutCard({ w, hr, effort }: WorkoutItem) {
+  const bumpData = useAppStore((s) => s.bumpData);
+  const [editing, setEditing] = useState(false);
+  const facts = [
+    formatDuration(w.duration_s != null ? w.duration_s / 60 : null),
+    hr ? `average ${hr.avgHr}, peak ${hr.peakHr} bpm` : w.avg_hr ? `average ${Math.round(w.avg_hr)} bpm` : null,
+    w.calories ? `${Math.round(w.calories)} kcal` : null,
+    w.distance_m ? `${(w.distance_m / 1000).toFixed(2)} km` : null,
+  ].filter(Boolean);
+  const rate = (n: number) => {
+    saveNote(w.start, { effort: n, strength: isStrength(w) ? 1 : 0, ...(hr?.complete ? { strain: hr.strain } : {}) });
+    setEditing(false);
+    bumpData();
+  };
+  return (
+    <Card style={{ gap: Spacing.sm }}>
+      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <Row style={{ flex: 1 }}>
+          <Ionicons name={isStrength(w) ? 'barbell-outline' : 'fitness-outline'} size={20} color={Colors.strain} />
+          <T variant="heading" style={{ flex: 1 }}>
+            {workoutName(w)}
+          </T>
+        </Row>
+        <T variant="caption" style={{ lineHeight: 22 }}>
+          {formatClock(minutesOfDay(w.start))}
+          {w.source && w.source !== 'band' ? `, ${w.source}` : ''}
+        </T>
+      </Row>
+      <T variant="caption">{facts.join(', ')}</T>
+      {hr?.complete ? (
+        <Row gap={6} style={{ alignItems: 'baseline' }}>
+          <T variant="metric">{hr.strain.toFixed(1)}</T>
+          <T variant="caption">workout strain</T>
+        </Row>
+      ) : (
+        <T variant="caption">Your band hasn’t sent the full heart rate for this one, so there’s no workout strain.</T>
+      )}
+      {isWalk(w) ? null : effort && !editing ? (
+        <Row style={{ justifyContent: 'space-between' }}>
+          <T variant="body">
+            Effort {effort}/10 · load {sessionLoad(effort, w)}
+          </T>
+          <TextButton title="Change" label="Change the effort rating" onPress={() => setEditing(true)} />
+        </Row>
+      ) : (
+        <View style={{ gap: Spacing.sm }}>
+          <T variant="label">How hard was it?</T>
+          <Choices
+            options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ value: n, label: String(n) }))}
+            value={effort}
+            onChange={rate}
+            columns={5}
+            describe={(o) => `${o.value} of 10`}
+          />
+          <T variant="caption">1 is very easy, 10 is all you had.</T>
+        </View>
+      )}
+    </Card>
+  );
 }
 
 function strainLabel(strain: number | null): string {

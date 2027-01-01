@@ -17,6 +17,7 @@ export async function setSecret(key: string, value: string | null): Promise<void
 export const SecretKeys = {
   googleTokens: 'google_tokens',
   openRouterKey: 'openrouter_key',
+  geminiKey: 'gemini_key',
 } as const;
 
 /**

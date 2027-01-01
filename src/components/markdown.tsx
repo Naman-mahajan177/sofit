@@ -14,7 +14,7 @@ export function Markdown({ text, color = Colors.text }: { text: string; color?: 
         const heading = /^#{1,4}\s+(.*)/.exec(line);
         if (heading) {
           return (
-            <Text key={i} style={{ color, fontSize: 16, fontWeight: '800', marginTop: 4 }}>
+            <Text key={i} style={{ color, fontSize: 17, fontWeight: '800', marginTop: 4 }}>
               {inline(heading[1], color)}
             </Text>
           );
@@ -24,17 +24,17 @@ export function Markdown({ text, color = Colors.text }: { text: string; color?: 
         if (bullet || numbered) {
           return (
             <View key={i} style={{ flexDirection: 'row', gap: 8, paddingLeft: 2 }}>
-              <Text style={{ color: Colors.textSecondary, fontSize: 15, lineHeight: 21 }}>
+              <Text style={{ color: Colors.textSecondary, fontSize: 16, lineHeight: 23 }}>
                 {numbered ? `${numbered[1]}.` : '•'}
               </Text>
-              <Text style={{ color, fontSize: 15, lineHeight: 21, flex: 1 }}>
+              <Text style={{ color, fontSize: 16, lineHeight: 23, flex: 1 }}>
                 {inline(numbered ? numbered[2] : bullet![1], color)}
               </Text>
             </View>
           );
         }
         return (
-          <Text key={i} style={{ color, fontSize: 15, lineHeight: 21 }}>
+          <Text key={i} style={{ color, fontSize: 16, lineHeight: 23 }}>
             {inline(line, color)}
           </Text>
         );

@@ -1,8 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { computeBioAge, paceOfAging } from '../age';
+import { baselineOf } from '@/lib/stats';
+
+import { bandNights, computeBioAge, paceOfAging } from '../age';
 import { computeRecovery } from '../recovery';
-import { sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
+import { fallAsleepMinutes, sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
 import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from '../strain';
 
 describe('strain', () => {
@@ -179,5 +181,42 @@ describe('bio age', () => {
     expect(paceOfAging(0, 0)).toBe(1);
     expect(paceOfAging(-1, -0.5)).toBe(0.1);
     expect(paceOfAging(5, -5)).toBe(3);
+  });
+});
+
+describe('first week with the band', () => {
+  const empty = { hrv: null, resp: null, spo2: null };
+
+  it('does not count days that only have phone steps', () => {
+    expect(bandNights([{ ...empty, hrv: 56 }, { ...empty, spo2: 96 }, empty, empty])).toBe(2);
+  });
+
+  it('holds back averages until there are four days behind them', () => {
+    expect(baselineOf([74, 74, null])).toBeNull();
+    expect(baselineOf([70, 72, null, 74, 76])).toEqual({ avg: 73, n: 4 });
+  });
+
+  it('can wait for more nights before scoring consistency', () => {
+    const nights = [1, 2, 3].map((d) => ({ start: new Date(2027, 0, d, 1).toISOString(), end: new Date(2027, 0, d, 8).toISOString() }));
+    expect(sleepConsistency(nights)).toBe(100);
+    expect(sleepConsistency(nights, 4)).toBeNull();
+  });
+
+  it('owes about 70 minutes after his 5 h 32 m night', () => {
+    expect(sleepDebt(450, [332, 450, 520])).toBe(71);
+  });
+});
+
+describe('time to fall asleep', () => {
+  const start = '2027-01-01T01:49:00.000Z';
+  const stage = (type: 'AWAKE' | 'LIGHT', from: string, to: string) => ({ type, start: `2027-01-01T${from}:00.000Z`, end: `2027-01-01T${to}:00.000Z` });
+
+  it('measures the opening awake block when Google reports 0', () => {
+    expect(fallAsleepMinutes(start, [stage('LIGHT', '01:55', '02:10'), stage('AWAKE', '01:49', '01:55')], 0)).toBe(6);
+  });
+
+  it('keeps a real reported value and copes without stages', () => {
+    expect(fallAsleepMinutes(start, [], 12)).toBe(12);
+    expect(fallAsleepMinutes(start, [], null)).toBeNull();
   });
 });

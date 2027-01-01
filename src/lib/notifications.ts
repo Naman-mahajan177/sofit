@@ -77,6 +77,14 @@ export async function ensureNotificationPermission(): Promise<boolean> {
   return res.granted;
 }
 
+/** True when the phone would silently drop a message on this channel. */
+export async function notificationsBlocked(channelId: string): Promise<boolean> {
+  if (!(await Notifications.getPermissionsAsync()).granted) return true;
+  if (Platform.OS !== 'android') return false;
+  const channel = await Notifications.getNotificationChannelAsync(channelId);
+  return channel?.importance === AndroidImportance.NONE;
+}
+
 export async function notifyNow(title: string, body: string, channelId: string = Channels.health) {
   await Notifications.scheduleNotificationAsync({
     content: { title, body },

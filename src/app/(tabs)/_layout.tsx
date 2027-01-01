@@ -7,8 +7,10 @@ export default function TabsLayout() {
     <NativeTabs
       backgroundColor={Colors.card}
       tintColor={Colors.text}
-      indicatorColor={Colors.cardRaised}
-      labelStyle={{ selected: { color: Colors.text } }}>
+      iconColor={{ default: Colors.textSecondary, selected: Colors.accent }}
+      indicatorColor={Colors.border}
+      labelVisibilityMode="labeled"
+      labelStyle={{ default: { color: Colors.textSecondary }, selected: { color: Colors.text } }}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Overview</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: 'circle.circle', selected: 'circle.circle.fill' }} md="donut_large" />
@@ -27,10 +29,7 @@ export default function TabsLayout() {
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="coach">
         <NativeTabs.Trigger.Label>Coach</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf={{ default: 'sparkles', selected: 'sparkles' }}
-          md="auto_awesome"
-        />
+        <NativeTabs.Trigger.Icon sf={{ default: 'sparkles', selected: 'sparkles' }} md="auto_awesome" />
       </NativeTabs.Trigger>
     </NativeTabs>
   );

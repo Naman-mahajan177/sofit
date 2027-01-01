@@ -2,10 +2,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -13,14 +14,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { type ChatMessage, runAgent } from '@/ai/openrouter';
+import { runAgent } from '@/ai/agent';
+import { explainAiError } from '@/ai/errors';
 import { coachSystemPrompt } from '@/ai/prompts';
+import { type Ai, getAi, modelName, PROVIDERS } from '@/ai/providers';
 import { runTool, TOOL_DEFINITIONS } from '@/ai/tools';
+import type { ChatMessage } from '@/ai/types';
 import { Markdown } from '@/components/markdown';
-import { Button, Chip, IconButton, Row, Screen, T } from '@/components/ui';
+import { Press } from '@/components/press';
+import { Button, Chip, IconButton, Notice, Row, Screen, T } from '@/components/ui';
 import { Colors, Radius, Spacing } from '@/constants/theme';
-import { addChatMessage, type ChatRow, clearChat, getChatHistory } from '@/db/repo';
-import { getSecret, SecretKeys } from '@/lib/secrets';
+import { addChatMessage, type ChatRow, clearChat, getChatHistory, getScore } from '@/db/repo';
+import { today } from '@/lib/date';
+import { useData } from '@/lib/hooks';
 import { useAppStore } from '@/store/settings';
 
 const SUGGESTIONS = [
@@ -28,7 +34,7 @@ const SUGGESTIONS = [
   'How should I train today?',
   'Compare this week to last week',
   'How can I get more deep sleep?',
-  'Is anything in my data worth worrying about?',
+  'Does anything in my data look unusual?',
 ];
 
 const TOOL_LABELS: Record<string, string> = {
@@ -40,14 +46,16 @@ const TOOL_LABELS: Record<string, string> = {
   get_alerts_and_device: 'Checking alerts',
 };
 
-type UiMessage = { id: string; role: 'user' | 'assistant'; content: string };
+type UiMessage = { id: string; role: 'user' | 'assistant'; content: string; /** Set when this question got no answer. */ failed?: { text: string; question: string } };
 
 export default function CoachScreen() {
   const insets = useSafeAreaInsets();
+  const scored = useData(() => getScore(today())?.recovery != null);
   const params = useLocalSearchParams<{ q?: string }>();
   const profile = useAppStore((s) => s.profile)!;
-  const model = useAppStore((s) => s.settings.aiModel);
-  const [apiKey, setApiKey] = useState<string | null | undefined>(undefined);
+  const settings = useAppStore((s) => s.settings);
+  const service = PROVIDERS[settings.aiProvider].name;
+  const [ai, setAi] = useState<Ai | null | undefined>(undefined);
   const [messages, setMessages] = useState<UiMessage[]>(() =>
     getChatHistory().map((m: ChatRow) => ({ id: String(m.id), role: m.role, content: m.content })),
   );
@@ -61,19 +69,22 @@ export default function CoachScreen() {
   // Re-read on focus so a key added in Settings takes effect without a restart.
   useFocusEffect(
     useCallback(() => {
-      getSecret(SecretKeys.openRouterKey).then(setApiKey);
-    }, []),
+      getAi(settings).then(setAi);
+    }, [settings]),
   );
 
   const send = async (text: string) => {
     const question = text.trim();
-    if (!question || busy || !apiKey) return;
+    if (!question || busy || !ai) return;
     setInput('');
-    const history: ChatMessage[] = messages.slice(-12).map((m) => ({ role: m.role, content: m.content }));
+    const history: ChatMessage[] = messages.filter((m) => !m.failed && m.content).slice(-12).map((m) => ({ role: m.role, content: m.content }));
     const userMsg: UiMessage = { id: `u${Date.now()}`, role: 'user', content: question };
     const replyId = `a${Date.now()}`;
-    setMessages((m) => [...m, userMsg, { id: replyId, role: 'assistant', content: '' }]);
-    addChatMessage('user', question);
+    // A retry replaces the attempt that failed.
+    setMessages((m) => {
+      const kept = m[m.length - 1]?.failed?.question === question ? m.slice(0, -2) : m;
+      return [...kept, userMsg, { id: replyId, role: 'assistant', content: '' }];
+    });
     setBusy(true);
     setStatus('Thinking');
     abort.current = new AbortController();
@@ -81,8 +92,7 @@ export default function CoachScreen() {
     let streamed = '';
     try {
       const answer = await runAgent({
-        apiKey,
-        model,
+        ...ai,
         messages: [{ role: 'system', content: coachSystemPrompt(profile) }, ...history, { role: 'user', content: question }],
         tools: TOOL_DEFINITIONS,
         runTool: (name, args) => runTool(name, args, profile),
@@ -97,12 +107,13 @@ export default function CoachScreen() {
         },
         signal: abort.current.signal,
       });
-      const final = answer || streamed || '(no answer)';
-      setMessages((m) => m.map((x) => (x.id === replyId ? { ...x, content: final } : x)));
-      addChatMessage('assistant', final);
+      setMessages((m) => m.map((x) => (x.id === replyId ? { ...x, content: answer } : x)));
+      // Stored as a pair, so a failed question doesn't come back later without its answer.
+      addChatMessage('user', question);
+      addChatMessage('assistant', answer);
     } catch (e) {
-      const msg = (e as Error).name === 'AbortError' ? streamed || 'Stopped.' : `⚠️ ${(e as Error).message}`;
-      setMessages((m) => m.map((x) => (x.id === replyId ? { ...x, content: msg } : x)));
+      const text = (e as Error).name === 'AbortError' ? 'Stopped.' : explainAiError(e, service);
+      setMessages((m) => m.map((x) => (x.id === replyId ? { ...x, content: streamed, failed: { text, question } } : x)));
     } finally {
       setBusy(false);
       setStatus(null);
@@ -112,23 +123,24 @@ export default function CoachScreen() {
 
   // A question handed over from another screen (e.g. the Age tab).
   useEffect(() => {
-    if (params.q && apiKey && handledQuery.current !== params.q) {
+    if (params.q && ai && handledQuery.current !== params.q) {
       handledQuery.current = params.q;
       send(params.q);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.q, apiKey]);
+  }, [params.q, ai]);
 
-  if (apiKey === undefined) return <Screen scroll={false}>{null}</Screen>;
+  if (ai === undefined) return <Screen scroll={false}>{null}</Screen>;
 
-  if (!apiKey) {
+  if (!ai) {
     return (
       <Screen>
         <T variant="title">Coach</T>
         <T variant="body" color={Colors.textSecondary}>
-          The coach runs on your own OpenRouter key and reads your synced data on-device to answer.
+          Ask why you slept badly or how hard to train, and get an answer from your own numbers. It needs an AI key from {service}, which you
+          add once in Settings.
         </T>
-        <Button title="Add OpenRouter key" onPress={() => router.push('/settings')} />
+        <Button title="Set up AI" onPress={() => router.push('/settings')} />
       </Screen>
     );
   }
@@ -140,17 +152,28 @@ export default function CoachScreen() {
           <View>
             <T variant="title">Coach</T>
             <T variant="caption" numberOfLines={1}>
-              {model}
+              {modelName(ai.model)}
             </T>
           </View>
           {messages.length > 0 && (
             <IconButton
               icon="trash-outline"
               size={18}
-              onPress={() => {
-                clearChat();
-                setMessages([]);
-              }}
+              label="Delete this chat"
+              disabled={busy}
+              onPress={() =>
+                Alert.alert('Delete this chat?', 'Your questions and the answers are removed from this phone.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: () => {
+                      clearChat();
+                      setMessages([]);
+                    },
+                  },
+                ])
+              }
             />
           )}
         </Row>
@@ -162,9 +185,9 @@ export default function CoachScreen() {
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
           ListEmptyComponent={
             <View style={{ flex: 1, justifyContent: 'center', gap: Spacing.md }}>
-              <Ionicons name="sparkles" size={28} color={Colors.recoveryHigh} />
-              <T variant="heading">Ask anything about your data</T>
-              <T variant="caption">The coach pulls your recovery, sleep, strain, workouts and Cirrus Age before answering.</T>
+              <Ionicons name="sparkles" size={28} color={Colors.accent} />
+              <T variant="heading">Ask about your sleep, strain or recovery</T>
+              <T variant="caption">The coach looks up your own numbers before it answers.</T>
             </View>
           }
           renderItem={({ item, index }) =>
@@ -174,11 +197,21 @@ export default function CoachScreen() {
               </View>
             ) : (
               <View style={styles.assistant}>
-                {item.content ? (
-                  <Markdown text={item.content} />
-                ) : index === messages.length - 1 && status ? (
-                  <Row gap={6}>
-                    <Ionicons name="pulse" size={14} color={Colors.textSecondary} />
+                {item.content ? <Markdown text={item.content} /> : null}
+                {item.failed ? (
+                  <Notice
+                    tone={item.failed.text === 'Stopped.' ? 'quiet' : 'danger'}
+                    icon={item.failed.text === 'Stopped.' ? 'stop-circle-outline' : undefined}
+                    text={item.failed.text}
+                    action={
+                      index === messages.length - 1 ? (
+                        <Button title="Ask again" kind="secondary" icon="refresh" disabled={busy} onPress={() => send(item.failed!.question)} />
+                      ) : null
+                    }
+                  />
+                ) : !item.content && index === messages.length - 1 && status ? (
+                  <Row style={{ minHeight: 24 }} gap={10}>
+                    <ActivityIndicator size="small" color={Colors.accent} />
                     <T variant="caption">{status}…</T>
                   </Row>
                 ) : null}
@@ -187,8 +220,13 @@ export default function CoachScreen() {
           }
         />
         {messages.length === 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm }}>
-            {SUGGESTIONS.map((s) => (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{ alignItems: 'center', gap: 8, paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm }}>
+            {(scored ? SUGGESTIONS : ['How did I sleep last night?', ...SUGGESTIONS.slice(1)]).map((s) => (
               <Chip key={s} label={s} onPress={() => send(s)} />
             ))}
           </ScrollView>
@@ -197,17 +235,20 @@ export default function CoachScreen() {
           <TextInput
             value={input}
             onChangeText={setInput}
-            placeholder="Ask your coach…"
+            placeholder="Ask your coach"
+            accessibilityLabel="Your question"
             placeholderTextColor={Colors.textMuted}
             style={styles.input}
             multiline
             onSubmitEditing={() => send(input)}
           />
-          <Pressable
+          <Press
+            label={busy ? 'Stop' : 'Send'}
+            disabled={!busy && !input.trim()}
             onPress={() => (busy ? abort.current?.abort() : send(input))}
             style={[styles.send, { backgroundColor: busy || input.trim() ? Colors.text : Colors.cardRaised }]}>
             <Ionicons name={busy ? 'stop' : 'arrow-up'} size={18} color={busy || input.trim() ? Colors.background : Colors.textMuted} />
-          </Pressable>
+          </Press>
         </View>
       </KeyboardAvoidingView>
     </Screen>
@@ -237,14 +278,14 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     maxHeight: 120,
-    minHeight: 44,
+    minHeight: 48,
     backgroundColor: Colors.card,
-    borderRadius: 22,
+    borderRadius: 24,
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
     color: Colors.text,
-    fontSize: 15,
+    fontSize: 16,
   },
-  send: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  send: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
 });

@@ -1,24 +1,23 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, Share, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, AppState, Linking, Share } from 'react-native';
 
-import { fetchModels, type ModelInfo } from '@/ai/openrouter';
 import { signOut } from '@/api/auth';
+import { AiSettings } from '@/components/ai-settings';
 import { ProfileForm } from '@/components/profile-form';
-import { Button, Card, Chip, Divider, Row, SectionHeader, Screen, T } from '@/components/ui';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Button, Card, Divider, IconButton, Notice, Row, SectionHeader, Screen, T, TextButton, ToggleRow } from '@/components/ui';
+import { Spacing } from '@/constants/theme';
 import { resetDatabase } from '@/db/db';
-import { addDays, relativeTime, today } from '@/lib/date';
+import { addDays, ageFrom, formatClock, minutesOfDay, relativeTime, today } from '@/lib/date';
 import { buildExport } from '@/lib/export';
-import { useSync } from '@/lib/hooks';
-import { getSecret, SecretKeys, setSecret } from '@/lib/secrets';
+import { useData, useSync } from '@/lib/hooks';
+import { Channels, ensureNotificationPermission, notificationsBlocked } from '@/lib/notifications';
 import { MONITOR_TASK, registerMonitorTask, unregisterMonitorTask } from '@/monitor/backgroundTask';
 import { recomputeScores } from '@/scores/compute';
-import { type AlertSettings, DEFAULT_MODEL, useAppStore } from '@/store/settings';
+import { type AlertSettings, useAppStore } from '@/store/settings';
 import { getLastSync } from '@/sync/syncEngine';
-
-const QUICK_MODELS = [DEFAULT_MODEL, 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-flash', 'anthropic/claude-sonnet-5.5'];
+import { getMessageStatus, type MessageStatus, sendTestMessage } from '@/workouts/postWorkout';
 
 export default function SettingsScreen() {
   const { profile, settings, setProfile, updateSettings, setSignedIn, bumpData } = useAppStore();
@@ -26,7 +25,7 @@ export default function SettingsScreen() {
   const [editingProfile, setEditingProfile] = useState(false);
 
   return (
-    <Screen>
+    <Screen header>
       <SectionHeader title="Profile" />
       <Card style={{ gap: Spacing.sm }}>
         {editingProfile ? (
@@ -41,60 +40,50 @@ export default function SettingsScreen() {
           />
         ) : (
           <Row style={{ justifyContent: 'space-between' }}>
-            <T variant="body">
-              {profile?.birthDate} · {profile?.sex} · {profile?.heightCm} cm · {profile?.weightKg} kg
+            <T variant="body" style={{ flex: 1 }}>
+              {profile ? `${ageFrom(profile.birthDate)}, ${profile.sex}, ${profile.heightCm} cm, ${profile.weightKg} kg` : 'Not set'}
             </T>
-            <Pressable onPress={() => setEditingProfile(true)} hitSlop={10}>
-              <T variant="caption" color={Colors.text}>
-                Edit
-              </T>
-            </Pressable>
+            <TextButton title="Edit" label="Edit profile" onPress={() => setEditingProfile(true)} />
           </Row>
         )}
       </Card>
 
       <SectionHeader title="AI coach" />
-      <AiSettings model={settings.aiModel} onModel={(aiModel) => updateSettings({ aiModel })} />
+      <Card>
+        <AiSettings />
+      </Card>
       <Card>
         <ToggleRow
           label="Morning brief"
-          caption="Generate a short AI summary after last night’s sleep syncs"
+          caption="A short summary once last night’s sleep has synced"
           value={settings.morningBrief}
           onChange={(morningBrief) => updateSettings({ morningBrief })}
         />
       </Card>
 
-      <SectionHeader title="Monitoring" />
+      <SectionHeader title="Notifications" />
+      <WorkoutMessages />
       <MonitoringSettings alerts={settings.alerts} onChange={(alerts) => updateSettings({ alerts })} />
-
-      <Card>
-        <ToggleRow
-          label="Workout messages"
-          caption="About 30 min after a workout ends, once its heart rate has synced. Walks and sessions under 20 min are skipped."
-          value={settings.workoutMessages}
-          onChange={(workoutMessages) => updateSettings({ workoutMessages })}
-        />
-      </Card>
 
       <SectionHeader title="Data" />
       <Card style={{ gap: Spacing.sm }}>
-        <T variant="caption">Last app sync {relativeTime(getLastSync()?.at)}</T>
+        <T variant="caption">Last synced {relativeTime(getLastSync()?.at)}</T>
         <Button title="Sync now" kind="secondary" loading={syncing} onPress={() => sync()} />
         <Button title="Export my data" kind="secondary" onPress={() => Share.share({ title: 'Cirrus data', message: buildExport() }).catch(() => {})} />
         <Button
-          title="Re-download 90 days"
+          title="Download the last 90 days again"
           kind="secondary"
           disabled={syncing}
           onPress={() => sync({ full: true })}
         />
         <Button
-          title="Clear local data"
+          title="Delete data on this phone"
           kind="danger"
           onPress={() =>
-            Alert.alert('Clear local data?', 'Deletes synced metrics, scores, alerts and chat from this phone. Your Google Health data is untouched.', [
+            Alert.alert('Delete data on this phone?', 'This removes synced numbers, scores, ratings, alerts and chat. Your Google Health data stays as it is.', [
               { text: 'Cancel', style: 'cancel' },
               {
-                text: 'Clear',
+                text: 'Delete',
                 style: 'destructive',
                 onPress: () => {
                   resetDatabase();
@@ -127,100 +116,56 @@ export default function SettingsScreen() {
   );
 }
 
-function AiSettings({ model, onModel }: { model: string; onModel: (m: string) => void }) {
-  const [key, setKey] = useState('');
-  const [hasKey, setHasKey] = useState(false);
-  const [query, setQuery] = useState('');
-  const [models, setModels] = useState<ModelInfo[] | null>(null);
-  const [loadingModels, setLoadingModels] = useState(false);
+const STATUS_TEXT: Record<MessageStatus['state'], (s: MessageStatus) => string> = {
+  sent: (s) => `Last one: ${s.workout}, sent ${relativeTime(s.at)}.`,
+  scheduled: (s) =>
+    s.at > Date.now()
+      ? `Next one: ${s.workout}, at ${formatClock(minutesOfDay(s.at))}.`
+      : `Last one: ${s.workout}, sent ${relativeTime(s.at)}.`,
+  waiting: (s) => `Waiting for your band to send the heart rate for ${s.workout}.`,
+  blocked: (s) => `${s.workout} is waiting because Android is blocking notifications.`,
+};
+
+function WorkoutMessages() {
+  const on = useAppStore((s) => s.settings.workoutMessages);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const status = useData(() => getMessageStatus());
+  const [blocked, setBlocked] = useState(false);
+  const [tested, setTested] = useState(false);
 
   useEffect(() => {
-    getSecret(SecretKeys.openRouterKey).then((k) => setHasKey(!!k));
+    const check = () => notificationsBlocked(Channels.workouts).then(setBlocked).catch(() => {});
+    check();
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && check());
+    return () => sub.remove();
   }, []);
-
-  const matches = (models ?? []).filter((m) => m.id.toLowerCase().includes(query.toLowerCase())).slice(0, 12);
 
   return (
     <Card style={{ gap: Spacing.sm }}>
-      <T variant="label">OpenRouter key</T>
-      {hasKey ? (
-        <Row style={{ justifyContent: 'space-between' }}>
-          <T variant="body">Saved in secure storage</T>
-          <Pressable
-            hitSlop={10}
-            onPress={async () => {
-              await setSecret(SecretKeys.openRouterKey, null);
-              setHasKey(false);
-            }}>
-            <T variant="caption" color={Colors.danger}>
-              Remove
-            </T>
-          </Pressable>
-        </Row>
-      ) : (
-        <Row>
-          <TextInput
-            value={key}
-            onChangeText={setKey}
-            placeholder="sk-or-v1-…"
-            placeholderTextColor={Colors.textMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry
-            style={[styles.input, { flex: 1 }]}
+      <ToggleRow
+        label="Workout messages"
+        caption="About 30 min after a workout ends, once its heart rate has synced. Walks and anything under 20 min are skipped."
+        value={on}
+        onChange={(workoutMessages) => updateSettings({ workoutMessages })}
+      />
+      {on && status && !blocked && <T variant="caption">{STATUS_TEXT[status.state](status)}</T>}
+      {on &&
+        (blocked ? (
+          <Notice
+            icon="notifications-off-outline"
+            text={status?.state === 'blocked' ? STATUS_TEXT.blocked(status) : 'Android is blocking these messages.'}
+            action={<Button title="Open notification settings" kind="secondary" onPress={() => Linking.openSettings()} />}
           />
-          <Chip
-            label="Save"
-            active={key.trim().startsWith('sk-')}
+        ) : (
+          <Button
+            title={tested ? 'Sent. Check your notifications' : 'Send a test message'}
+            kind="secondary"
             onPress={async () => {
-              if (!key.trim().startsWith('sk-')) return;
-              await setSecret(SecretKeys.openRouterKey, key.trim());
-              setKey('');
-              setHasKey(true);
+              const ok = await sendTestMessage().catch(() => false);
+              setTested(ok);
+              if (!ok) setBlocked(!(await ensureNotificationPermission()));
             }}
           />
-        </Row>
-      )}
-      <Divider />
-      <T variant="label">Model</T>
-      <T variant="body" style={{ fontWeight: '700' }}>
-        {model}
-      </T>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {QUICK_MODELS.map((m) => (
-          <Chip key={m} label={m.split('/')[1]} active={m === model} onPress={() => onModel(m)} />
-        ))}
-      </View>
-      <TextInput
-        value={query}
-        onChangeText={(q) => {
-          setQuery(q);
-          if (!models && !loadingModels) {
-            setLoadingModels(true);
-            fetchModels()
-              .then(setModels)
-              .catch(() => setModels([]))
-              .finally(() => setLoadingModels(false));
-          }
-        }}
-        placeholder="Search all OpenRouter models…"
-        placeholderTextColor={Colors.textMuted}
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={styles.input}
-      />
-      {query.length > 0 &&
-        (loadingModels ? (
-          <T variant="caption">Loading models…</T>
-        ) : (
-          matches.map((m) => (
-            <Pressable key={m.id} onPress={() => { onModel(m.id); setQuery(''); }} style={{ paddingVertical: 6 }}>
-              <T variant="body">{m.id}</T>
-              <T variant="caption">
-                ${m.promptPrice.toFixed(2)}/M input · {Math.round(m.contextLength / 1000)}k context
-              </T>
-            </Pressable>
-          ))
         ))}
     </Card>
   );
@@ -240,11 +185,11 @@ function MonitoringSettings({ alerts, onChange }: { alerts: AlertSettings; onCha
   return (
     <Card style={{ gap: Spacing.sm }}>
       <ToggleRow
-        label="Background monitoring"
+        label="Health alerts"
         caption={
           !available
-            ? 'Background tasks are restricted on this device.'
-            : 'Syncs about every 15–30 min (the OS decides) and alerts you on unusual readings.'
+            ? 'This phone doesn’t let Cirrus run in the background.'
+            : 'Syncs in the background, usually every 15 to 30 min, and tells you about unusual readings.'
         }
         value={!!registered && alerts.enabled}
         onChange={async (on) => {
@@ -257,8 +202,8 @@ function MonitoringSettings({ alerts, onChange }: { alerts: AlertSettings; onCha
         }}
       />
       <Divider />
-      <Threshold label="Resting HR above baseline by" value={alerts.rhrRiseBpm} unit="bpm" step={1} onChange={(rhrRiseBpm) => set({ rhrRiseBpm })} />
-      <Threshold label="HRV below baseline by" value={alerts.hrvDropSd} unit="SD" step={0.5} onChange={(hrvDropSd) => set({ hrvDropSd })} />
+      <Threshold label="Resting HR above usual by" value={alerts.rhrRiseBpm} unit="bpm" step={1} onChange={(rhrRiseBpm) => set({ rhrRiseBpm })} />
+      <Threshold label="HRV drop, in standard deviations" value={alerts.hrvDropSd} unit="" step={0.5} onChange={(hrvDropSd) => set({ hrvDropSd })} />
       <Threshold label="SpO₂ average below" value={alerts.spo2Min} unit="%" step={1} onChange={(spo2Min) => set({ spo2Min })} />
       <Threshold label="Breathing rate up by" value={alerts.respRise} unit="/min" step={0.5} onChange={(respRise) => set({ respRise })} />
       <Threshold label="Skin temp change of" value={alerts.tempDevC} unit="°C" step={0.1} onChange={(tempDevC) => set({ tempDevC })} />
@@ -275,43 +220,20 @@ function MonitoringSettings({ alerts, onChange }: { alerts: AlertSettings; onCha
   );
 }
 
-function ToggleRow({ label, caption, value, onChange }: { label: string; caption?: string; value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <Row style={{ justifyContent: 'space-between' }}>
-      <View style={{ flex: 1, gap: 2 }}>
-        <T variant="body">{label}</T>
-        {caption ? <T variant="caption">{caption}</T> : null}
-      </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: Colors.recoveryHigh }} />
-    </Row>
-  );
-}
-
 function Threshold({ label, value, unit, step, onChange }: { label: string; value: number; unit: string; step: number; onChange: (v: number) => void }) {
   const fmt = (v: number) => (step < 1 ? v.toFixed(1) : String(v));
   return (
     <Row style={{ justifyContent: 'space-between' }}>
-      <T variant="caption" style={{ flex: 1 }}>
+      <T variant="label" style={{ flex: 1 }}>
         {label}
       </T>
-      <Row gap={6}>
-        <Chip label="−" onPress={() => onChange(Math.max(0, Math.round((value - step) * 10) / 10))} />
-        <T variant="body" style={{ minWidth: 64, textAlign: 'center', fontWeight: '700' }}>
+      <Row gap={0} style={{ marginRight: -Spacing.xs }}>
+        <IconButton icon="remove" label={`Less: ${label}`} disabled={value <= 0} onPress={() => onChange(Math.max(0, Math.round((value - step) * 10) / 10))} />
+        <T variant="body" style={{ minWidth: 72, textAlign: 'center', fontWeight: '600', fontVariant: ['tabular-nums'] }}>
           {fmt(value)} {unit}
         </T>
-        <Chip label="+" onPress={() => onChange(Math.round((value + step) * 10) / 10)} />
+        <IconButton icon="add" label={`More: ${label}`} onPress={() => onChange(Math.round((value + step) * 10) / 10)} />
       </Row>
     </Row>
   );
 }
-
-const styles = StyleSheet.create({
-  input: {
-    backgroundColor: Colors.cardRaised,
-    borderRadius: Radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: Colors.text,
-    fontSize: 15,
-  },
-});

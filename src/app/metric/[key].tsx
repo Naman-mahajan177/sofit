@@ -2,7 +2,7 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 
 import { LineChart } from '@/components/charts';
-import { Card, Chip, Row, Screen, T } from '@/components/ui';
+import { Card, Choices, Screen, T } from '@/components/ui';
 import { StatTile, TileGrid } from '@/components/widgets';
 import { Colors, Spacing } from '@/constants/theme';
 import { getDailyRange, getScoresRange } from '@/db/repo';
@@ -22,17 +22,17 @@ type MetricDef = {
 
 const METRICS: Record<string, MetricDef> = {
   recovery: { title: 'Recovery', unit: '%', color: Colors.recoveryHigh, digits: 0, about: 'HRV, resting HR, breathing rate, sleep and skin temperature against your 30-day baseline.', value: (_, s) => s?.recovery },
-  strain: { title: 'Strain', unit: '', color: Colors.strain, digits: 1, about: 'Cardiovascular load on a 0–21 scale.', value: (_, s) => s?.strain },
+  strain: { title: 'Strain', unit: '', color: Colors.strain, digits: 1, about: 'Cardiovascular load on a scale of 0 to 21.', value: (_, s) => s?.strain },
   sleep_perf: { title: 'Sleep performance', unit: '%', color: Colors.sleep, digits: 0, about: 'Hours asleep as a share of what you needed.', value: (_, s) => s?.sleep_perf },
-  hrv: { title: 'Heart rate variability', unit: 'ms', color: Colors.hrv, digits: 0, about: 'Average RMSSD during sleep. Higher than your baseline usually means you are well recovered.', value: (d) => d?.hrv },
-  rhr: { title: 'Resting heart rate', unit: 'bpm', color: Colors.danger, digits: 0, about: 'Lower is generally better. A jump of 5+ bpm can signal illness, stress or alcohol.', value: (d) => d?.rhr },
+  hrv: { title: 'Heart rate variability', unit: 'ms', color: Colors.accent, digits: 0, about: 'How much the gaps between heartbeats vary while you sleep. Higher than your usual level normally means you are well recovered.', value: (d) => d?.hrv },
+  rhr: { title: 'Resting heart rate', unit: 'bpm', color: Colors.heart, digits: 0, about: 'Lower is generally better. A jump of 5+ bpm can signal illness, stress or alcohol.', value: (d) => d?.rhr },
   resp: { title: 'Breathing rate', unit: '/min', color: Colors.sleep, digits: 1, about: 'Average breaths per minute during sleep. Very stable night to night; a rise often precedes illness.', value: (d) => d?.resp },
-  spo2: { title: 'Blood oxygen (SpO₂)', unit: '%', color: Colors.strain, digits: 1, about: 'Average overnight oxygen saturation. 95–100% is typical.', value: (d) => d?.spo2 },
-  temp_nightly: { title: 'Skin temperature', unit: '°C', color: Colors.age, digits: 2, about: 'Nightly skin temperature deviation from your baseline.', value: (d) => (d?.temp_nightly != null && d.temp_baseline != null ? d.temp_nightly - d.temp_baseline : null) },
-  vo2max: { title: 'VO₂ max', unit: 'ml/kg/min', color: Colors.recoveryHigh, digits: 1, about: 'Cardio fitness estimate. The single strongest factor in Cirrus Age.', value: (d) => d?.vo2max },
+  spo2: { title: 'Blood oxygen (SpO₂)', unit: '%', color: Colors.strain, digits: 1, about: 'Average overnight oxygen saturation. 95 to 100% is typical.', value: (d) => d?.spo2 },
+  temp_nightly: { title: 'Skin temperature', unit: '°C', color: Colors.strain, digits: 2, about: 'Nightly skin temperature deviation from your baseline.', value: (d) => (d?.temp_nightly != null && d.temp_baseline != null ? d.temp_nightly - d.temp_baseline : null) },
+  vo2max: { title: 'VO₂ max', unit: 'ml/kg/min', color: Colors.accent, digits: 1, about: 'Cardio fitness estimate. The single strongest factor in Cirrus Age.', value: (d) => d?.vo2max },
   steps: { title: 'Steps', unit: '', color: Colors.strain, digits: 0, about: 'Total steps per day.', value: (d) => d?.steps },
-  calories: { title: 'Calories', unit: 'kcal', color: Colors.age, digits: 0, about: 'Total calories burned, including BMR.', value: (d) => d?.calories },
-  azm: { title: 'Active Zone Minutes', unit: '', color: Colors.recoveryMid, digits: 0, about: 'Fat burn minutes count once; cardio and peak minutes count double.', value: (d) => (d ? (d.azm_fat ?? 0) + (d.azm_cardio ?? 0) + (d.azm_peak ?? 0) : null) },
+  calories: { title: 'Calories', unit: 'kcal', color: Colors.strain, digits: 0, about: 'Total calories burned, including what your body uses at rest.', value: (d) => d?.calories },
+  azm: { title: 'Active Zone Minutes', unit: '', color: Colors.strain, digits: 0, about: 'Fat burn minutes count once; cardio and peak minutes count double.', value: (d) => (d ? (d.azm_fat ?? 0) + (d.azm_cardio ?? 0) + (d.azm_peak ?? 0) : null) },
 };
 
 const RANGES = [7, 30, 90];
@@ -63,23 +63,33 @@ export default function MetricScreen() {
   const fmt = (v: number | null) => (v == null ? '–' : (round(v, def.digits) ?? 0).toLocaleString());
 
   return (
-    <Screen>
+    <Screen header>
       <Stack.Screen options={{ title: def.title }} />
-      <Row>
-        {RANGES.map((r) => (
-          <Chip key={r} label={`${r}D`} active={days === r} onPress={() => setDays(r)} />
-        ))}
-      </Row>
-      <Card>
-        <LineChart data={series} color={def.color} height={200} baseline={avg} format={(v) => fmt(v)} />
+      <Choices options={RANGES.map((r) => ({ value: r, label: `${r} days` }))} value={days} onChange={setDays} />
+      <Card style={{ gap: Spacing.sm }}>
+        {values.length ? (
+          <>
+            <LineChart
+              data={series}
+              color={def.color}
+              height={200}
+              baseline={avg}
+              label={`${def.title} over ${days} days. Latest ${fmt(latest)}, average ${fmt(avg)} ${def.unit}`}
+              format={(v) => fmt(v)}
+            />
+            <T variant="caption">The dashed line is your average.</T>
+          </>
+        ) : (
+          <T variant="caption">Nothing recorded in the last {days} days. Wear the band and sync, and it will show up here.</T>
+        )}
       </Card>
       <TileGrid>
         <StatTile label="Latest" value={fmt(latest)} unit={def.unit} />
         <StatTile label="Average" value={fmt(avg)} unit={def.unit} />
-        <StatTile label="Range" value={values.length ? `${fmt(Math.min(...values))}–${fmt(Math.max(...values))}` : '–'} />
+        <StatTile label="Range" value={values.length ? `${fmt(Math.min(...values))} to ${fmt(Math.max(...values))}` : '–'} />
       </TileGrid>
       <Card style={{ gap: Spacing.xs }}>
-        <T variant="label">About</T>
+        <T variant="heading">About</T>
         <T variant="body" color={Colors.textSecondary}>
           {def.about}
         </T>

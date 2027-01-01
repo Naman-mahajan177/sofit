@@ -73,6 +73,15 @@ describe('when to message', () => {
     expect(workoutStrain(hevy, hr('16:49', 65, 120), body)?.complete).toBe(false);
   });
 
+  it('announces a 23-minute HIIT session, however late the sync is that morning', () => {
+    const hiit = workout('08:48', '09:11', { type: 'HIIT' });
+    const strain = workoutStrain(hiit, hr('08:48', 23, 129), body);
+    expect(strain?.complete).toBe(true);
+    expect(decide(hiit, strain, epoch('09:20'))).toBe('schedule');
+    expect(decide(hiit, strain, epoch('09:59'))).toBe('send');
+    expect(decide(hiit, strain, epoch('14:30'))).toBe('send');
+  });
+
   it('ignores walks, short sessions, old sessions and sessions in the future', () => {
     expect(decide(workout('16:00', '17:00', { type: 'WALKING' }), full, epoch('18:00'))).toBe('ignore');
     expect(decide(workout('16:00', '16:15'), full, epoch('18:00'))).toBe('ignore');

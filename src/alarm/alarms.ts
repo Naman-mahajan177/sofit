@@ -1,10 +1,11 @@
 import * as Notifications from 'expo-notifications';
 import { Linking, Platform } from 'react-native';
 
-import { getMainSleep, getScore, kvGet, kvSet } from '@/db/repo';
-import { addDays, today } from '@/lib/date';
+import { getScore, kvGet, kvSet } from '@/db/repo';
+import { today } from '@/lib/date';
 import { ALARM_CATEGORY, Channels } from '@/lib/notifications';
-import { sleepDebt, sleepNeed } from '@/scores/sleep';
+import { sleepDebtAfter } from '@/scores/compute';
+import { sleepNeed } from '@/scores/sleep';
 import type { Profile } from '@/store/settings';
 
 export type Alarm = {
@@ -157,8 +158,7 @@ export async function saveBedtimeReminder(r: BedtimeReminder): Promise<BedtimeRe
 /** Tonight's sleep need from today's strain and the last three nights. */
 export function tonightSleepNeed(profile: Profile): { need: number; debt: number; strain: number | null } {
   const date = today();
-  const previous = [0, 1, 2].map((i) => getMainSleep(addDays(date, -i))?.minutes_asleep ?? null);
-  const debt = sleepDebt(profile.sleepBaselineMin, previous);
+  const debt = sleepDebtAfter(date, profile);
   const strain = getScore(date)?.strain ?? null;
   return { need: sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: strain, debtMin: debt }), debt, strain };
 }

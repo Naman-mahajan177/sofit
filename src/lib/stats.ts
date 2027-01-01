@@ -36,3 +36,14 @@ export function circularMinuteStdDev(minutes: number[]): number | null {
   });
   return stdDev(unwrapped);
 }
+
+export type Baseline = { avg: number; n: number };
+
+/** Nights needed before "above or below your average" means anything. */
+export const MIN_BASELINE = 4;
+
+/** The user's own average, or null while there are too few days behind it to compare with. */
+export function baselineOf(values: (number | null | undefined)[], min = MIN_BASELINE): Baseline | null {
+  const v = present(values);
+  return v.length >= min ? { avg: v.reduce((a, b) => a + b, 0) / v.length, n: v.length } : null;
+}

@@ -1,21 +1,41 @@
 import { getDailyRange, getScoresRange } from '@/db/repo';
 import { addDays, today } from '@/lib/date';
-import { mean, round } from '@/lib/stats';
+import { baselineOf, MIN_BASELINE, present, round } from '@/lib/stats';
+import { sleepDebtAfter } from '@/scores/compute';
 import type { Profile } from '@/store/settings';
 
 import { profileSummary } from './tools';
 
-function snapshot(): string {
+const clock = () => new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+function snapshot(profile: Profile): string {
   const end = today();
   const days = getDailyRange(addDays(end, -6), end);
   const scores = new Map(getScoresRange(addDays(end, -6), end).map((s) => [s.date, s]));
-  const baseline = getDailyRange(addDays(end, -30), addDays(end, -1));
+  const history = getDailyRange(addDays(end, -30), addDays(end, -1));
+  const average = (label: string, field: 'rhr' | 'hrv' | 'resp' | 'steps', unit: string, digits: number) => {
+    const values = history.map((h) => h[field]);
+    const b = baselineOf(values);
+    return b ? `${label} ${round(b.avg, digits)}${unit} (${b.n} days)` : `${label} not enough days yet (${present(values).length} of ${MIN_BASELINE})`;
+  };
   const lines = days.map((d) => {
     const s = scores.get(d.date);
-    return `${d.date}: recovery ${s?.recovery ?? 'n/a'}%, strain ${s?.strain ?? 'n/a'}, sleep ${s?.sleep_perf ?? 'n/a'}%, RHR ${d.rhr ?? 'n/a'}, HRV ${round(d.hrv) ?? 'n/a'}ms, steps ${d.steps ?? 'n/a'}`;
+    const soFar = d.date === end ? ` so far, as of ${clock()}` : '';
+    return `${d.date}: recovery ${s?.recovery != null ? `${s.recovery}%` : 'no score'}, strain ${s?.strain ?? 'n/a'}${soFar}, sleep ${s?.sleep_perf ?? 'n/a'}%, RHR ${d.rhr ?? 'n/a'}, HRV ${round(d.hrv) ?? 'n/a'}ms, steps ${d.steps ?? 'n/a'}${soFar}`;
   });
+  const scored = scores.get(end)?.recovery != null;
+  const nights = present(history.map((h) => h.hrv)).length;
   return [
-    `30-day baselines: RHR ${round(mean(baseline.map((b) => b.rhr)), 1) ?? 'n/a'} bpm, HRV ${round(mean(baseline.map((b) => b.hrv)), 1) ?? 'n/a'} ms, breathing ${round(mean(baseline.map((b) => b.resp)), 1) ?? 'n/a'}/min, steps ${round(mean(baseline.map((b) => b.steps))) ?? 'n/a'}/day`,
+    `Averages over the last 30 days: ${[
+      average('RHR', 'rhr', ' bpm', 1),
+      average('HRV', 'hrv', ' ms', 1),
+      average('breathing', 'resp', '/min', 1),
+      average('steps', 'steps', '/day', 0),
+    ].join('; ')}`,
+    scored
+      ? 'Recovery has a score today.'
+      : `Recovery has NO score today: the app has ${nights} earlier nights of HRV and needs ${MIN_BASELINE}. It is unknown, not good or bad.`,
+    `Sleep debt owed tonight: ${sleepDebtAfter(end, profile)} min.`,
     'Last 7 days:',
     ...lines,
   ].join('\n');
@@ -32,9 +52,12 @@ How the app's scores work:
 - Cirrus Age: biological age estimate from VO2 max, RHR, HRV, sleep duration and consistency, steps, zone 1-3 and zone 4-5 minutes, BMI.
 
 Current snapshot:
-${snapshot()}
+${snapshot(profile)}
 
 Rules:
+- If a day has no recovery score, never describe, estimate or colour its recovery. Say it is still calibrating, and base advice on sleep and how the user feels.
+- Never compare a number with an average marked "not enough days yet".
+- Today's steps, calories and strain are unfinished. Never call them low compared with a full day.
 - Use the tools to pull real data before making claims beyond the snapshot. Quote actual numbers and dates.
 - Explain the "why" by connecting metrics (e.g. late bedtime → short deep sleep → low HRV → low recovery).
 - Give specific, practical actions for today and tonight (training intensity, bedtime, caffeine/alcohol timing, hydration).
@@ -43,9 +66,19 @@ Rules:
 - You are not a doctor. For persistent abnormal readings (low SpO2, very high RHR, temperature spikes), suggest seeing a professional, without being alarmist.`;
 }
 
-export const MORNING_BRIEF_PROMPT = `Write my morning brief for today in under 120 words:
-1. One line verdict on recovery and why (cite the driving metric vs baseline).
-2. How last night's sleep went (duration vs need, notable stages or latency).
-3. Today's recommended strain target (a number range on the 0 to 21 scale) and what kind of training fits.
-4. One thing to do tonight.
-Pull last night's sleep and the last few days with tools if needed. No greeting, no headings, just 4 short lines.`;
+/** Without a recovery score the brief opens with sleep and leaves recovery out. */
+export function morningBriefPrompt(hasRecovery: boolean): string {
+  const lines = [
+    ...(hasRecovery ? ['One line verdict on recovery and why (cite the driving metric against the average).'] : []),
+    `How last night's sleep went (duration against need, notable stages or time to fall asleep).`,
+    hasRecovery
+      ? `Today's recommended strain target (a number range on the 0 to 21 scale) and what kind of training fits.`
+      : 'What kind of training fits today, judged on sleep alone, with a strain range on the 0 to 21 scale.',
+    'One thing to do tonight.',
+  ];
+  return `Write my morning brief for today in under ${hasRecovery ? 120 : 90} words:
+${lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}
+Pull last night's sleep and the last few days with tools if needed. No greeting, no headings, just ${lines.length} short lines.${
+    hasRecovery ? '' : ' Recovery has no score yet, so do not mention it.'
+  }`;
+}

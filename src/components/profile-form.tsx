@@ -6,7 +6,7 @@ import { ageFrom } from '@/lib/date';
 import { maxHeartRate } from '@/scores/strain';
 import type { Profile, Sex } from '@/store/settings';
 
-import { Button, Chip, Row, T } from './ui';
+import { Button, Choices, Notice, Row, T } from './ui';
 
 function Field({
   label,
@@ -33,6 +33,7 @@ function Field({
           placeholder={placeholder}
           placeholderTextColor={Colors.textMuted}
           keyboardType={keyboard}
+          accessibilityLabel={label}
           style={styles.input}
         />
         {suffix ? <T variant="caption">{suffix}</T> : null}
@@ -60,12 +61,17 @@ export function ProfileForm({ initial, onSave, saveLabel = 'Save' }: { initial: 
   return (
     <View style={{ gap: Spacing.md }}>
       <Field label="Birth date" value={birthDate} onChange={setBirthDate} placeholder="1995-04-21" keyboard="numbers-and-punctuation" />
+      {birthDate.length >= 8 && !validDate ? <Notice text="Write it as year-month-day, like 1995-04-21." /> : null}
       <View style={{ gap: 6 }}>
         <T variant="label">Sex (for heart-rate and VO₂ norms)</T>
-        <Row>
-          <Chip label="Male" active={sex === 'male'} onPress={() => setSex('male')} />
-          <Chip label="Female" active={sex === 'female'} onPress={() => setSex('female')} />
-        </Row>
+        <Choices<Sex>
+          options={[
+            { value: 'male', label: 'Male' },
+            { value: 'female', label: 'Female' },
+          ]}
+          value={sex}
+          onChange={setSex}
+        />
       </View>
       <Row gap={Spacing.sm}>
         <Field label="Height" value={height} onChange={setHeight} placeholder="178" suffix="cm" />
@@ -95,6 +101,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.cardRaised,
+    borderWidth: 1,
+    borderColor: Colors.outline,
+    minHeight: 48,
     borderRadius: Radius.md,
     paddingHorizontal: 14,
     gap: 6,
