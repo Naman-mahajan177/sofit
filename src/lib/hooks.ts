@@ -4,6 +4,7 @@ import { Alert } from 'react-native';
 import { ensureMorningBrief } from '@/ai/brief';
 import { AuthRequiredError } from '@/api/auth';
 import { runMonitorChecks } from '@/monitor/backgroundTask';
+import { SELF_TEST } from '@/lib/selftest';
 import { useAppStore } from '@/store/settings';
 import { syncAll } from '@/sync/syncEngine';
 import { checkWorkouts } from '@/workouts/postWorkout';
@@ -24,6 +25,8 @@ export function useSync() {
 
   const sync = useCallback(
     async (opts: { full?: boolean; quiet?: boolean } = {}) => {
+      // The emulator build has no Google account, and a failed sign-in would throw it back to setup.
+      if (SELF_TEST) return null;
       setSyncing(true);
       try {
         const result = await syncAll({ full: opts.full });

@@ -124,7 +124,7 @@ else:
     tap(find('Ask again')); print('OFFLINE:', find('reach OpenRouter').get('text')); shot('6-c-coach-offline')
     adb('shell', 'svc', 'wifi', 'enable'); adb('shell', 'svc', 'data', 'enable')
 
-    tap(find('^Overview$')); time.sleep(1); swipe(False); swipe(False)
+    adb('shell', 'am', 'force-stop', PKG); launch(); find('^Overview$'); time.sleep(3)
     tap(find('^Settings$')); find('AI coach'); time.sleep(1); shot('6-d-settings')
     tap(find('^Gemini$')); find('Gemini key'); shot('6-d-gemini')
     tap(scroll_to('Send a test message')); find('Check your notifications'); shot('6-d-messages')
