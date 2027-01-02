@@ -1,12 +1,5 @@
-import {
-  getDailyRange,
-  getHrMinutes,
-  getNotes,
-  getRecentAlerts,
-  getScoresRange,
-  getSleepRange,
-  getWorkoutsRange,
-} from '@/db/repo';
+import { getCheckIn, getDailyRange, getHrMinutes, getNotes, getRecentAlerts, getScoresRange, getSleepRange, getWorkoutsRange } from '@/db/repo';
+import { isIll } from '@/lib/morning';
 import type { SleepRow, SleepStage } from '@/db/types';
 import { addDays, ageFrom, daysBetween, formatClock, minutesOfDay, parseIsoDate, today } from '@/lib/date';
 import { round } from '@/lib/stats';
@@ -76,7 +69,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     function: {
       name: 'get_bio_age',
       description:
-        'Cirrus Age (biological age estimate) with each contributing factor, its value, target and years added or removed, plus pace of aging.',
+        'Fitness age, an experimental index, with each factor, its value, target and years added or removed. It does not measure biological age.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -114,6 +107,8 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
         return {
           date: d.date,
           recovery_pct: s?.recovery ?? null,
+          felt_1_to_5: getCheckIn(d.date)?.feel || null,
+          said_ill: isIll(d.date) || undefined,
           strain: s?.strain ?? null,
           strain_source: details.strain?.source ?? null,
           sleep_performance_pct: s?.sleep_perf ?? null,

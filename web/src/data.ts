@@ -4,6 +4,7 @@ import { getCheckIn, getDaily, getDailyRange, getHrMinutes, getNotes, getScore, 
 import type { HrMinute, SleepRow, SleepStage, SleepStageType, WorkoutRow } from '@/db/types';
 import { addDays, minutesOfDay, parseIsoDate, today } from '@/lib/date';
 import { baselineOf, mean } from '@/lib/stats';
+import { isIll, isSkipped, verdict } from '@/lib/morning';
 import { getAgeSummary, needAfter, nightOf, parseDetails, restingFor } from '@/scores/compute';
 import { isLateNap } from '@/scores/naps';
 import { fallAsleepMinutes } from '@/scores/sleep';
@@ -118,6 +119,11 @@ export function readDay(date: string, profile: Profile) {
     usualSteps: baselineOf(history.map((h) => h.steps)),
     workouts: workoutsOn(date, date, profile),
     checkIn: getCheckIn(date),
+    ill: isIll(date),
+    skipped: isSkipped(date),
+    advice: verdict(date),
+    /** Share of the needed sleep, not rounded. */
+    share: night?.counted != null && score?.sleep_need ? night.counted / score.sleep_need : null,
     strains: getScoresRange(addDays(date, -13), date),
     /** The last 24 hours can reach into the day before. */
     around: workoutsOn(addDays(date, -1), date, profile),

@@ -30,7 +30,8 @@ export function SleepSection({ d, onPlan }: { d: Day; onPlan?: () => void }) {
       </section>
     );
   }
-  const short = (score?.sleep_need ?? 0) - (d.asleep ?? 0);
+  // A piece slept after a long break only counts in part, so this goes by what counts.
+  const short = Math.round((score?.sleep_need ?? 0) * (1 - (d.share ?? 1)));
   const later = d.pieces.filter((p) => p.id !== sleep.id);
   const { naps } = d;
   const hour = new Date().getHours();

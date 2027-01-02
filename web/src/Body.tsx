@@ -93,9 +93,9 @@ function Age({ profile }: { profile: Profile }) {
   if (!age.ready) {
     return (
       <div className="age">
-        <h3>Cirrus Age</h3>
+        <h3>Fitness age</h3>
         <p className="lead">
-          {left === 1 ? 'One more night' : `${left} more nights`} with the band and this turns into a number. Worn every night, that’s {friendlyDate(addDays(today(), left))}.
+          {left === 1 ? 'One more night' : `${left} more nights`} with the band and this fills in. Worn every night, that’s {friendlyDate(addDays(today(), left))}.
         </p>
         <div className="age-nights" role="img" aria-label={`${age.nights} of ${AGE_MIN_NIGHTS} nights`}>
           {Array.from({ length: AGE_MIN_NIGHTS }, (_, i) => (
@@ -110,13 +110,16 @@ function Age({ profile }: { profile: Profile }) {
   return (
     <div className="age ready">
       <div>
-        <h3>Cirrus Age</h3>
-        <p className="figure">{age.bioAge.toFixed(1)}</p>
-        <p className="lead">
-          {age.offset === 0 ? `The same as your age of ${age.chronological}.` : `${Math.abs(age.offset).toFixed(1)} years ${age.offset < 0 ? 'younger' : 'older'} than your age of ${age.chronological}.`}
-          {age.pace != null && ` You’re ageing at ${age.pace.toFixed(1)} times the calendar.`}
-        </p>
-        <p className="fine">A fitness estimate from population averages, not a medical measurement.</p>
+        <h3>Fitness age</h3>
+        {age.bioAge != null && age.offset != null ? (
+          <>
+            <p className="figure">{age.bioAge.toFixed(1)}</p>
+            <p className="lead">{age.offset === 0 ? `The same as your age of ${age.chronological}.` : `${Math.abs(age.offset).toFixed(1)} years ${age.offset < 0 ? 'younger' : 'older'} than your age of ${age.chronological}.`}</p>
+          </>
+        ) : (
+          <p className="lead">{age.factors.some((f) => f.key === 'vo2max') ? 'Something is missing, so there is no number yet.' : 'Google hasn’t worked out your VO₂ max yet, and there is no number without it.'} The parts so far are here.</p>
+        )}
+        <p className="fine">Experimental. Useful for seeing which way you’re heading. It doesn’t measure how old your body is.</p>
       </div>
       <ul className="factors">
         {sorted.map((f) => (

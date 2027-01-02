@@ -2,6 +2,20 @@ export function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
+/** 0 up to `a`, 1 from `b`, and a straight line between, so that nothing jumps at a limit. */
+export const ramp = (x: number, a: number, b: number) => clamp((x - a) / (b - a), 0, 1);
+
+/** Straight lines through the given points, level beyond the ends. */
+export function line(x: number, points: [number, number][]): number {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = points[i - 1];
+    const [c, d] = points[i];
+    if (x <= c) return b + ((d - b) * (x - a)) / (c - a);
+  }
+  return points.at(-1)![1];
+}
+
 export function present(values: (number | null | undefined)[]): number[] {
   return values.filter((v): v is number => v != null && isFinite(v));
 }

@@ -28,6 +28,8 @@ export function StrainSection({ d, live }: { d: Day; live: boolean }) {
         <p className="lead">
           {strain == null ? 'Nothing recorded for this day.' : live ? describe(strain) : describe(strain).replace(' so far', '')}
           {info && total > 0 && ` Your heart spent ${formatDuration(total)} above half of its maximum.`}
+          {info?.minutes != null && info.of != null && info.of - info.minutes > 180 && ` Heart rate is missing for ${formatDuration(info.of - info.minutes)}, so the real number may be higher.`}
+          {info?.source === 'estimated' && ' Worked out from Google’s zone minutes, because there is no heart rate for this day.'}
         </p>
         <Fortnight d={d} />
       </div>

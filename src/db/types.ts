@@ -67,7 +67,7 @@ export type WorkoutRow = {
 /** What the user or the app adds to a workout, keyed by its start time. */
 export type WorkoutNote = { start: string; effort: number | null; strain: number | null; strength: number };
 
-/** Morning rating, 1 (wrecked) to 5 (great). 0 means skipped. */
+/** Morning rating, 1 (exhausted) to 5 (excellent). 0 means skipped. */
 export type CheckIn = { date: string; feel: number };
 
 /** One minute of heart rate; ts is epoch seconds at the start of the minute. */
@@ -80,6 +80,10 @@ export type RecoveryDetails = {
   tempDev: number | null;
   sleepPerf: number | null;
   baselineDays: number;
+  /** Something that can come before feeling ill: warm skin with a strained heart or breathing, or fast breathing alone. */
+  caution?: 'warm' | 'breathing' | null;
+  /** False when leaving out a single earlier night would change the verdict. */
+  steady?: boolean;
 };
 
 export type StrainDetails = {
@@ -88,12 +92,16 @@ export type StrainDetails = {
   /** Minutes in %HRmax zones 1–5 (50–60, 60–70, 70–80, 80–90, 90+). */
   zoneMinutes: number[];
   maxHr: number;
+  /** Minutes of the day with a heart rate, and how many there could have been. */
+  minutes?: number;
+  of?: number;
 };
 
 export type SleepDetails = {
   asleep: number | null;
   need: number;
-  debt: number;
+  /** Sleep missed lately, or null when too many nights are unknown. */
+  debt: number | null;
   efficiency: number | null;
   consistency: number | null;
 };

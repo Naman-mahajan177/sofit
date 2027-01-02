@@ -1,11 +1,24 @@
 import { loadAlarms, nextWakeMinutes, tonightSleepNeed } from '@/alarm/plan';
-import { getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
+import { getCheckIn, getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
 import { addDays, formatClock, formatDuration, minutesOfDay, today } from '@/lib/date';
 import { baselineOf, mean, MIN_BASELINE, present, round } from '@/lib/stats';
-import { sleepDebtAfter } from '@/scores/compute';
+import { isIll, verdict } from '@/lib/morning';
+import type { Advice } from '@/scores/advice';
+import { shortfallAfter } from '@/scores/compute';
 import type { Profile } from '@/store/settings';
 
 import { profileSummary } from './tools';
+
+/** The app's own verdict in words the coach can't read as a licence to do more. */
+const VERDICT: Record<Advice, string> = {
+  ill: 'rest, because the user said they are ill',
+  caution: 'take it easy, because breathing or skin temperature together with the heart is up',
+  easy: 'easy day',
+  'hold-back': 'hold something back',
+  mixed: 'hold something back, because good heart signals conflict with a short night or a poor feeling',
+  'go-by-feel': 'not enough to go on, so go by how the user feels',
+  'as-planned': 'no reason to change what was planned',
+};
 
 const clock = () => new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
@@ -46,7 +59,9 @@ function snapshot(profile: Profile): string {
     scored
       ? 'Recovery has a score today.'
       : `Recovery has NO score today: the app has ${nights} earlier nights of HRV and needs ${MIN_BASELINE}. It is unknown, not good or bad.`,
-    `Sleep debt owed tonight: ${sleepDebtAfter(end, profile)} min.`,
+    `How the user feels this morning: ${isIll(end) ? 'ill' : getCheckIn(end)?.feel ? `${getCheckIn(end)!.feel} of 5` : 'not answered yet'}.`,
+    `The app's verdict for today: ${VERDICT[verdict(end)]}.`,
+    `Sleep missed lately: ${shortfallAfter(end, profile) ?? 'unknown, too many nights missing'} min.`,
     tonight(profile),
     'Last 7 days:',
     ...lines,
@@ -58,17 +73,19 @@ export function coachSystemPrompt(profile: Profile): string {
 Today is ${today()}. User: ${profileSummary(profile)}.
 
 How the app's scores work:
-- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), sleeping HR, breathing rate, sleep performance. Skin temperature counts only when it is up together with sleeping HR or breathing, because a warm or cold room moves it too. Green ≥67, yellow 34 to 66, red <34.
-- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing. It never includes how hard a workout felt.
+- Recovery (1 to 99%): how HRV (half the weight), sleeping HR, breathing rate and sleep last night compare with the user's last 30 days. It describes the body's signals and has not been shown to predict performance. Skin temperature never changes it. Green ≥67, yellow 34 to 66, red <34.
+- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). When the minutes are missing it comes from Google's zone minutes and is a low estimate. It never includes how hard a workout felt, or lifting effort.
 - Effort (1 to 10) is how hard the user said a workout felt. Use it beside strain: high effort with low strain is normal for lifting, and the same workout feeling harder than before is a sign of tiredness.
-- Sleep performance: hours asleep vs sleep need. Need = baseline + extra after high strain + a third of recent sleep debt, minus naps since the last night (in full up to 90 minutes a day, half after that). Falling asleep again within 90 minutes of waking counts as the same night. Naps don't change that day's recovery, which is measured overnight.
+- Sleep performance: sleep against the need. Need = baseline + extra after high strain + a fifth of the sleep missed lately (at most an hour), minus naps (the first 30 minutes in full, the next 90 by half). Back asleep within an hour counts as the same night, and between one and three hours in part. Naps don't change that day's recovery, which is measured overnight.
 - On naps: 20 to 30 minutes before mid-afternoon suits most days. After a short night a longer one is fine. A nap ending within eight hours of bedtime can delay sleep. Regular naps over an hour go with more heart disease in studies, which doesn't show they cause it.
-- Cirrus Age: biological age estimate from VO2 max, RHR, HRV, sleep duration and consistency, steps, zone 1-3 and zone 4-5 minutes, BMI.
+- Fitness age: an experimental index from VO2 max, resting HR, sleep, steps and exercise, and BMI. It does not measure biological age. Say so if asked.
 
 Current snapshot:
 ${snapshot(profile)}
 
 Rules:
+- On training, never go beyond the app's verdict, and never suggest more or harder than the user had planned. If the user is ill, has pain or has other symptoms, say to rest, whatever the scores are.
+- When good scores conflict with how the user feels, the feeling wins.
 - If a day has no recovery score, never describe, estimate or colour its recovery. Say it is still calibrating, and base advice on sleep and how the user feels.
 - Never compare a number with an average marked "not enough days yet".
 - Today's steps, calories and strain are unfinished. Never call them low compared with a full day.
@@ -89,8 +106,8 @@ export function morningBriefPrompt(hasRecovery: boolean): string {
     ...(hasRecovery ? ['One line verdict on recovery and why (cite the driving metric against the average).'] : []),
     `How last night's sleep went (duration against need, notable stages or time to fall asleep).`,
     hasRecovery
-      ? `Today's recommended strain target (a number range on the 0 to 21 scale) and what kind of training fits.`
-      : 'What kind of training fits today, judged on sleep alone, with a strain range on the 0 to 21 scale.',
+      ? `What the app's verdict means for the training the user had planned. No strain target, and never more than planned.`
+      : `What the app's verdict means for the training the user had planned, judged on sleep and feeling. No strain target.`,
     'One thing to do tonight.',
   ];
   return `Write my morning brief for today in under ${hasRecovery ? 120 : 90} words:

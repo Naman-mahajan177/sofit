@@ -2,13 +2,14 @@ import { describe, expect, it } from '@jest/globals';
 
 import { baselineOf } from '@/lib/stats';
 
-import { bandNights, computeBioAge, paceOfAging } from '../age';
-import { computeRecovery } from '../recovery';
+import { advise, type AdviceInput } from '../advice';
+import { type AgeInputs, bandNights, computeFitnessAge } from '../age';
+import { computeRecovery, isSteady } from '../recovery';
 import { nightLevel } from '../night';
-import { isLateNap, napCredit, napsBetween, nightPieces, pickNight } from '../naps';
+import { isLateNap, napCredit, napsBetween, nightPieces, nightShares, pickNight } from '../naps';
 import { temperatureShift } from '../temperature';
-import { fallAsleepMinutes, sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
-import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from '../strain';
+import { fallAsleepMinutes, payBack, sleepConsistency, sleepNeed, sleepPerformance, sleepShortfall } from '../sleep';
+import { googleZones, maxHeartRate, strainFromTrimp, trimpFromMinutes, unmatchedZones, zoneLoad } from '../strain';
 
 describe('strain', () => {
   it('estimates max heart rate from age', () => {
@@ -21,10 +22,16 @@ describe('strain', () => {
     expect(strainFromTrimp(10_000)).toBe(21);
   });
 
-  it('ignores minutes below 50% of max HR and buckets the rest into zones', () => {
-    const { trimp, zoneMinutes } = trimpFromMinutes([80, 100, 170], 60, 187, 'male');
-    expect(trimp).toBeCloseTo(3.2932, 3);
-    expect(zoneMinutes).toEqual([1, 0, 0, 0, 1]);
+  const strain = (bpms: number[]) => strainFromTrimp(trimpFromMinutes(bpms, 60, 193, 'male').trimp);
+
+  it('scores workouts as before and sorts minutes into zones', () => {
+    expect([120, 150, 175].map((b) => strain(Array(45).fill(b)))).toEqual([3.9, 8, 12.2]);
+    expect(trimpFromMinutes([80, 100, 170], 60, 187, 'male').zoneMinutes).toEqual([1, 0, 0, 0, 1]);
+  });
+
+  it('has no step where a heart rate starts to count', () => {
+    const four = [95, 96, 97, 98].map((b) => trimpFromMinutes(Array(240).fill(b), 60, 193, 'male').trimp);
+    for (let i = 1; i < four.length; i++) expect(four[i] - four[i - 1]).toBeLessThan(5);
   });
 
   it('weights female TRIMP with the female coefficients', () => {
@@ -33,21 +40,64 @@ describe('strain', () => {
     expect(female).not.toBeCloseTo(male, 3);
   });
 
-  it('estimates TRIMP from zone minutes and steps', () => {
-    expect(estimateTrimpFromDaily({ steps: 10_000, azm_fat: 20, azm_cardio: 20, azm_peak: 0 })).toBe(47);
+  it('halves Google’s double credits, and knows nothing from zero', () => {
+    expect(googleZones({ azm_fat: 18, azm_cardio: 4, azm_peak: 0 })).toEqual([18, 2, 0]);
+    expect(googleZones({ azm_fat: null, azm_cardio: null, azm_peak: null })).toBeNull();
+    expect(googleZones(null)).toBeNull();
+  });
+
+  const google = { restingHr: 60, age: 27 }; // a maximum of 193
+  it('adds only the zone minutes that heart rate doesn’t cover', () => {
+    const half = Array(30).fill(160);
+    const left = unmatchedZones([0, 60, 0], half, 1410, google);
+    expect(left).toEqual([0, 30, 0]);
+    expect(strainFromTrimp(trimpFromMinutes(half, 60, 193, 'male').trimp + zoneLoad(left, google, { restingHr: 60, maxHr: 193, sex: 'male' }))).toBe(10);
+  });
+
+  it('leaves a complete day as it was measured, even when Google’s zones start elsewhere', () => {
+    const day = [...Array(1380).fill(60), ...Array(60).fill(114)];
+    expect(unmatchedZones([60, 0, 0], day, 0, { restingHr: 60, age: 17 })).toEqual([0, 0, 0]);
+    expect(unmatchedZones([60, 0, 0], day.slice(50), 50, { restingHr: 60, age: 17 })).toEqual([0, 0, 0]);
+  });
+
+  it('never counts a zone minute as more than it can have been, whoever’s resting and maximum heart rate differ', () => {
+    for (const sex of ['male', 'female'] as const)
+      for (const theirs of [55, 60, 67, 74])
+        for (const restingHr of [55, 60, 67, 74])
+          for (const maxHr of [185, 193, 205])
+            for (let b = theirs; b <= 205; b++) {
+              const h = (b - theirs) / (199 - theirs);
+              const z = [h >= 0.4 && h < 0.6, h >= 0.6 && h < 0.85, h >= 0.85].map(Number) as [number, number, number];
+              expect(zoneLoad(z, { restingHr: theirs, age: 21 }, { restingHr, maxHr, sex })).toBeLessThanOrEqual(trimpFromMinutes([b], restingHr, maxHr, sex).trimp + 1e-9);
+            }
+  });
+
+  it('keeps an hour at 116 bpm at what it was, when Google had a lower resting heart rate that day', () => {
+    const ours = { restingHr: 67, maxHr: 193, sex: 'male' as const };
+    const measured = strainFromTrimp(trimpFromMinutes(Array(60).fill(116), 67, 193, 'male').trimp);
+    expect(strainFromTrimp(zoneLoad([60, 0, 0], { restingHr: 60, age: 21 }, ours))).toBeLessThanOrEqual(measured);
   });
 });
 
 describe('sleep', () => {
-  it('weights recent shortfalls most', () => {
-    expect(sleepDebt(450, [390, 450, 300])).toBe(51);
-    expect(sleepDebt(450, [null, null, null])).toBe(0);
+  it('adds lost sleep up over days, and lets it fade', () => {
+    expect([1, 2, 5].map((n) => sleepShortfall(420, Array(n).fill(360)))).toEqual([60, 111, 223]);
+    expect(sleepShortfall(420, [332])).toBe(88);
+    expect(sleepShortfall(420, [360, 360, 540])).toBe(0);
   });
 
-  it('raises need after hard days and with debt', () => {
-    expect(sleepNeed({ baselineMin: 450, dayStrain: 14, debtMin: 51 })).toBe(485);
-    expect(sleepNeed({ baselineMin: 450, dayStrain: 5, debtMin: 0 })).toBe(450);
-    expect(sleepNeed({ baselineMin: 450, dayStrain: null, debtMin: 0, napMin: 30 })).toBe(420);
+  it('pays nothing back on unknown nights, and starts again after a long gap', () => {
+    expect(sleepShortfall(420, [300, null, null, null])).toBe(120);
+    expect(sleepShortfall(420, [300, null, null, null, null])).toBeNull();
+    expect(sleepShortfall(420, [180, ...Array(30).fill(null), 420])).toBe(0);
+    expect(sleepShortfall(420, [null, null])).toBeNull();
+  });
+
+  it('raises need after hard days and short nights, within bounds', () => {
+    expect(sleepNeed({ baselineMin: 420, dayStrain: 6, shortfallMin: 88 })).toBe(438);
+    expect(sleepNeed({ baselineMin: 450, dayStrain: 14, shortfallMin: null })).toBe(468);
+    expect(payBack(300)).toBe(60);
+    expect(sleepNeed({ baselineMin: 300, dayStrain: null, shortfallMin: null, napMin: 75 })).toBe(300);
   });
 
   it('caps performance at 100%', () => {
@@ -99,13 +149,37 @@ describe('recovery', () => {
     expect(computeRecovery({ ...onBaseline, rhr: 68 }, baseline).score!).toBeLessThan(base);
   });
 
-  it('counts a warmer night only when the heart or breathing is up too, and never a cold one', () => {
-    const base = computeRecovery(onBaseline, baseline).score!;
-    expect(computeRecovery({ ...onBaseline, tempDev: 1.2 }, baseline).score).toBe(base);
-    expect(computeRecovery({ ...onBaseline, tempDev: -2 }, baseline).score).toBe(base);
-    const racing = { ...onBaseline, rhr: 66 };
-    expect(computeRecovery({ ...racing, tempDev: 1.2 }, baseline).score!).toBeLessThan(computeRecovery(racing, baseline).score!);
-    expect(computeRecovery({ ...racing, tempDev: -2 }, baseline).score).toBe(computeRecovery(racing, baseline).score);
+  it('never changes for skin temperature, but cautions when something else is up as well', () => {
+    const run = (o: object) => computeRecovery({ ...onBaseline, ...o }, baseline);
+    expect(run({ tempDev: 3 }).score).toBe(run({}).score);
+    expect(run({ tempDev: 3 }).details.caution).toBeNull();
+    expect(run({ rhr: 66, tempDev: 1.2 }).score).toBe(run({ rhr: 66 }).score);
+    expect(run({ rhr: 66, tempDev: 1.2 }).details.caution).toBe('warm');
+    expect(run({ rhr: 66, tempDev: -2 }).details.caution).toBeNull();
+    expect(run({ resp: 18 }).details.caution).toBe('breathing');
+  });
+
+  it('needs more than HRV, and ignores empty entries in the history', () => {
+    expect(computeRecovery({ ...onBaseline, rhr: null, resp: null }, baseline).score).toBeNull();
+    const gaps = { ...baseline, hrv: [...baseline.hrv, null, 0] };
+    expect(computeRecovery(onBaseline, gaps).score).toBe(62);
+  });
+
+  const same = (n: number) => ({ hrv: Array(n).fill(60), rhr: Array(n).fill(60), resp: Array(n).fill(13) });
+  it('moves by a point or so for a tenth of a beat or breath, however steady the history', () => {
+    for (const n of [4, 10, 30])
+      for (let x = -6; x < 6; x += 0.1) {
+        const at = (rhr: number, resp: number) => computeRecovery({ hrv: 60, rhr, resp, tempDev: 2, sleepPerf: 85 }, same(n)).score!;
+        expect(Math.abs(at(60 + x + 0.1, 13) - at(60 + x, 13))).toBeLessThanOrEqual(1);
+        expect(Math.abs(at(60, 13 + x / 4 + 0.1) - at(60, 13 + x / 4))).toBeLessThanOrEqual(2);
+      }
+  });
+
+  it('knows when one night decides the verdict', () => {
+    const t = { hrv: 75, rhr: 56, resp: 12, tempDev: 0, sleepPerf: 93 };
+    expect(isSteady(t, same(4))).toBe(false);
+    expect(isSteady(t, same(7))).toBe(true);
+    expect(isSteady({ ...t, hrv: 64, rhr: 60, resp: 13, sleepPerf: 85 }, { ...same(7), hrv: [180, ...Array(6).fill(60)] })).toBe(false);
   });
 
   it('gets used to a colder or warmer place within a few nights', () => {
@@ -162,87 +236,76 @@ describe('recovery in the first weeks', () => {
     expect(score).toBeLessThan(60);
   });
 
-  it('trusts the user’s own spread once there is enough of it', () => {
-    const steady = Array.from({ length: 30 }, (_, i) => 55 + (i % 2));
-    const few = computeRecovery({ hrv: 48, rhr: null, resp: null, tempDev: null, sleepPerf: null }, { hrv: steady.slice(0, 4), rhr: [], resp: [] }).score!;
-    const many = computeRecovery({ hrv: 48, rhr: null, resp: null, tempDev: null, sleepPerf: null }, { hrv: steady, rhr: [], resp: [] }).score!;
-    expect(many).toBeLessThan(few);
+  it('calls the same dip less unusual for someone whose HRV always moves a lot', () => {
+    const score = (hrv: number[]) => computeRecovery({ hrv: 46, rhr: 60, resp: null, tempDev: null, sleepPerf: null }, { hrv, rhr: Array(30).fill(60), resp: [] }).score!;
+    const calm = Array.from({ length: 30 }, (_, i) => 55 + (i % 2));
+    const lively = Array.from({ length: 30 }, (_, i) => (i % 2 ? 75 : 41));
+    expect(score(lively)).toBeGreaterThan(score(calm) + 10);
   });
 });
 
-describe('bio age', () => {
-  const empty = {
-    age: 30,
-    sex: 'male' as const,
-    vo2max: null,
-    rhr: null,
-    hrv: null,
-    sleepHours: null,
-    sleepConsistency: null,
-    stepsPerDay: null,
-    moderateMinPerWeek: null,
-    vigorousMinPerWeek: null,
-    bmi: null,
-  };
+describe('what to do today', () => {
+  const good: AdviceInput = { recovery: 80, slept: 1, feel: 4, ill: false, caution: false, steady: true };
+  const a = (o: Partial<AdviceInput>) => advise({ ...good, ...o });
 
-  it('equals chronological age with no data', () => {
-    const r = computeBioAge(empty);
-    expect(r.bioAge).toBe(30);
-    expect(r.factors).toHaveLength(0);
+  it('puts illness first, then feeling, then warning signs', () => {
+    expect(a({ ill: true })).toBe('ill');
+    expect(a({ feel: 1 })).toBe('easy');
+    expect(a({ feel: 1, recovery: null, slept: null })).toBe('easy');
+    expect(a({ caution: true })).toBe('caution');
+    expect(a({ feel: 2 })).toBe('mixed');
   });
 
-  it('takes 4.5 years off for VO2 max 10 above the age norm', () => {
-    // Male norm at 30 is 45 − 0.33 × 5 = 43.35.
-    const r = computeBioAge({ ...empty, vo2max: 53.35 });
-    expect(r.factors[0].years).toBe(-4.5);
-    expect(r.bioAge).toBe(25.5);
+  it('never takes silence for good news', () => {
+    for (const o of [{ steady: undefined }, { steady: false }, { feel: null }, { recovery: null }, { slept: null }]) expect(a(o)).toBe('go-by-feel');
+    expect(a({})).toBe('as-planned');
   });
 
-  it('accepts hard exercise instead of moderate, and the other way round', () => {
-    const years = (moderateMinPerWeek: number, vigorousMinPerWeek: number) => computeBioAge({ ...empty, moderateMinPerWeek, vigorousMinPerWeek }).factors.map((f) => f.years);
-    expect(Math.max(...years(0, 80))).toBeLessThanOrEqual(0);
-    expect(Math.max(...years(160, 0))).toBeLessThanOrEqual(0);
-    expect(years(0, 0)).toEqual([1, 1]);
+  it('does not call a short night fine', () => {
+    expect(a({ slept: 312 / 420 })).toBe('mixed');
+    expect(a({ slept: 313 / 420 })).toBe('mixed');
+    expect(a({ slept: 0.89 })).toBe('mixed');
+    expect(a({ slept: 0.8, recovery: null })).toBe('hold-back');
   });
 
-  it('clamps the total offset to ±10 years', () => {
-    const r = computeBioAge({
-      ...empty,
-      vo2max: 15,
-      rhr: 95,
-      hrv: 10,
-      sleepHours: 4,
-      sleepConsistency: 10,
-      stepsPerDay: 500,
-      moderateMinPerWeek: 0,
-      vigorousMinPerWeek: 0,
-      bmi: 38,
-    });
-    expect(r.offset).toBe(10);
-    expect(r.bioAge).toBe(40);
+  it('never asks for more when anything gets worse', () => {
+    const rank = { ill: 0, easy: 1, caution: 1, 'hold-back': 2, mixed: 2, 'go-by-feel': 3, 'as-planned': 4 };
+    const go = (recovery: number, slept: number, feel: number) => rank[a({ recovery, slept, feel })];
+    for (let r = 1; r < 99; r++)
+      for (let s = 0; s < 1; s += 0.05)
+        for (let f = 1; f < 5; f++) {
+          expect(go(r, s, f)).toBeLessThanOrEqual(go(r + 1, s, f));
+          expect(go(r, s, f)).toBeLessThanOrEqual(go(r, s + 0.05, f));
+          expect(go(r, s, f)).toBeLessThanOrEqual(go(r, s, f + 1));
+        }
+  });
+});
+
+describe('fitness age', () => {
+  const plain: AgeInputs = { age: 21, sex: 'male', vo2max: 46.32, rhr: 62, sleepHours: 7, stepsPerDay: 8000, activeMinPerWeek: 150, bmi: 27 };
+  const years = (o: Partial<AgeInputs>) => computeFitnessAge({ ...plain, ...o }).offset;
+
+  it('is the real age for someone exactly as expected', () => {
+    expect(computeFitnessAge(plain)).toMatchObject({ offset: 0, bioAge: 21 });
   });
 
-  it('rewards a fit profile', () => {
-    const r = computeBioAge({
-      ...empty,
-      vo2max: 52,
-      rhr: 50,
-      hrv: 75,
-      sleepHours: 7.8,
-      sleepConsistency: 90,
-      stepsPerDay: 12_000,
-      moderateMinPerWeek: 300,
-      vigorousMinPerWeek: 120,
-      bmi: 22.5,
-    });
-    expect(r.bioAge).toBeLessThan(25);
-    expect(r.factors.every((f) => f.status === 'good')).toBe(true);
+  it('has no number until every part is there, and never an invalid one', () => {
+    for (const k of ['vo2max', 'rhr', 'sleepHours', 'stepsPerDay', 'activeMinPerWeek', 'bmi'] as const)
+      for (const bad of [null, NaN]) expect(computeFitnessAge({ ...plain, [k]: bad })).toMatchObject({ offset: null, bioAge: null });
+    expect(years({ age: NaN })).toBeNull();
   });
 
-  it('computes pace of aging from the change in offset', () => {
-    expect(paceOfAging(0, 0)).toBe(1);
-    expect(paceOfAging(-1, -0.5)).toBe(0.1);
-    expect(paceOfAging(5, -5)).toBe(3);
+  it('follows the published risks', () => {
+    expect(years({ vo2max: 56.32 })).toBe(-4.6);
+    expect(years({ rhr: 72 })).toBe(1);
+    expect(computeFitnessAge({ ...plain, sex: 'female', rhr: 65 }).factors.find((f) => f.key === 'rhr')!.years).toBe(0);
+  });
+
+  it('has no jumps and a limit that grows with age', () => {
+    expect(Math.abs(years({ sleepHours: 6.98 })! - years({ sleepHours: 7 })!)).toBeLessThan(0.11);
+    const fit = { vo2max: 62, rhr: 45, sleepHours: 8, stepsPerDay: 15_000, activeMinPerWeek: 700, bmi: 22 };
+    expect(computeFitnessAge({ ...plain, ...fit }).offset).toBe(-5.2);
+    expect(computeFitnessAge({ ...plain, ...fit, age: 45, vo2max: 60 }).offset).toBeGreaterThanOrEqual(-10);
   });
 });
 
@@ -263,10 +326,6 @@ describe('first week with the band', () => {
     expect(sleepConsistency(nights)).toBe(100);
     expect(sleepConsistency(nights, 4)).toBeNull();
   });
-
-  it('owes about 70 minutes after his 5 h 32 m night', () => {
-    expect(sleepDebt(450, [332, 450, 520])).toBe(71);
-  });
 });
 
 describe('naps', () => {
@@ -286,8 +345,18 @@ describe('naps', () => {
     expect(naps.map((n) => n.id)).toEqual(['a', 'b']);
   });
 
-  it('counts 90 minutes a day in full and half of the rest', () => {
-    expect([0, 25, 90, 180].map(napCredit)).toEqual([0, 25, 90, 135]);
+  it('counts half an hour in full and the next hour and a half by half', () => {
+    expect([0, 25, 30, 90, 120, 300].map(napCredit)).toEqual([0, 25, 30, 60, 75, 75]);
+  });
+
+  it('fades a piece of sleep from night to nap, without losing a minute', () => {
+    const after = (gap: number) => {
+      const start = new Date(night.end).getTime() + gap * 60_000;
+      const piece = { ...s('p', '01T09:00', '01T12:00', 205), start: new Date(start).toISOString(), end: new Date(start + 205 * 60_000).toISOString() };
+      return nightShares(night, [piece]).find((p) => p.s.id === 'p')?.share ?? 0;
+    };
+    expect([30, 60, 120, 180, 240].map(after)).toEqual([1, 1, 0.5, 0, 0]);
+    expect(after(85) - after(95)).toBeLessThan(0.1);
   });
 
   it('never takes a nap for the night', () => {

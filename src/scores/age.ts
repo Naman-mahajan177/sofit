@@ -1,32 +1,20 @@
-import { clamp, round } from '@/lib/stats';
+import { clamp, line, round } from '@/lib/stats';
 import type { Sex } from '@/store/settings';
 
 export type AgeInputs = {
   age: number;
   sex: Sex;
   vo2max: number | null;
+  /** Awake resting heart rate, which is what the studies behind it measured. */
   rhr: number | null;
-  hrv: number | null;
   sleepHours: number | null;
-  sleepConsistency: number | null;
   stepsPerDay: number | null;
-  /** Fat-burn zone (roughly HR zones 1–3) minutes per week. */
-  moderateMinPerWeek: number | null;
-  /** Cardio + peak zone (roughly HR zones 4–5) minutes per week. */
-  vigorousMinPerWeek: number | null;
+  /** Google's zone minutes, where a hard minute counts twice, as in the health guidelines. */
+  activeMinPerWeek: number | null;
   bmi: number | null;
 };
 
-export type AgeFactorKey =
-  | 'vo2max'
-  | 'rhr'
-  | 'hrv'
-  | 'sleepHours'
-  | 'sleepConsistency'
-  | 'steps'
-  | 'moderate'
-  | 'vigorous'
-  | 'bmi';
+export type AgeFactorKey = 'vo2max' | 'rhr' | 'sleepHours' | 'activity' | 'bmi';
 
 export type AgeFactor = {
   key: AgeFactorKey;
@@ -34,153 +22,74 @@ export type AgeFactor = {
   value: number;
   unit: string;
   target: string;
-  /** Years added (+) or removed (−) from chronological age. */
+  /** Years added (+) or removed (−) from the real age. */
   years: number;
   status: 'good' | 'neutral' | 'poor';
 };
 
 export type AgeResult = {
   chronological: number;
-  bioAge: number;
-  offset: number;
+  /** Null until every factor is there. Fewer factors would be a different measurement. */
+  bioAge: number | null;
+  offset: number | null;
   factors: AgeFactor[];
 };
 
-/** Each factor converts a measurement into a year offset. Tune the norms here. */
+/**
+ * Years that a difference in risk is worth, as the risk of dying doubles about every eight years in later life. At 21 that
+ * is only a common scale for weighing the factors against each other, so this is not a biological age.
+ */
+const yearsFor = (relativeRisk: number) => Math.log(relativeRisk) / (Math.LN2 / 8);
+
 export const AGE_NORMS = {
   vo2Expected: (age: number, sex: Sex) => (sex === 'female' ? 38 - 0.28 * (age - 25) : 45 - 0.33 * (age - 25)),
   rhrExpected: (sex: Sex) => (sex === 'female' ? 65 : 62),
-  hrvExpected: (age: number) => Math.max(18, 62 - 0.85 * (age - 20)),
+  /** Kodama 2009: 13% less risk for each 3.5 ml/kg/min. */
+  vo2PerUnit: yearsFor(1 / 0.87) / 3.5,
+  /** Zhang 2016: 9% more risk for each 10 beats. */
+  rhrPerBeat: yearsFor(1.09) / 10,
   stepsTarget: 8000,
-  moderateTarget: 150,
-  vigorousTarget: 75,
-  maxOffset: 10,
+  activeTarget: 150,
 };
 
-function status(years: number): AgeFactor['status'] {
-  if (years <= -0.25) return 'good';
-  if (years >= 0.25) return 'poor';
-  return 'neutral';
-}
+const known = (v: number | null): v is number => v != null && Number.isFinite(v) && v >= 0;
 
-export function computeBioAge(i: AgeInputs): AgeResult {
+export function computeFitnessAge(i: AgeInputs): AgeResult {
   const factors: AgeFactor[] = [];
-  const add = (f: Omit<AgeFactor, 'status' | 'years'> & { years: number }) =>
-    factors.push({ ...f, years: round(f.years, 2)!, status: status(f.years) });
+  const add = (f: Omit<AgeFactor, 'status'>) =>
+    factors.push({ ...f, years: round(f.years, 2)!, status: f.years <= -0.25 ? 'good' : f.years >= 0.25 ? 'poor' : 'neutral' });
 
-  if (i.vo2max != null) {
+  if (known(i.vo2max) && i.vo2max > 0) {
     const expected = AGE_NORMS.vo2Expected(i.age, i.sex);
-    add({
-      key: 'vo2max',
-      label: 'VO₂ max',
-      value: round(i.vo2max, 1)!,
-      unit: 'ml/kg/min',
-      target: `> ${Math.round(expected)}`,
-      years: clamp(-(i.vo2max - expected) * 0.45, -5, 5),
-    });
+    add({ key: 'vo2max', label: 'VO₂ max', value: round(i.vo2max, 1)!, unit: 'ml/kg/min', target: `> ${Math.round(expected)}`, years: clamp((expected - i.vo2max) * AGE_NORMS.vo2PerUnit, -5, 5) });
   }
-  if (i.rhr != null) {
+  if (known(i.rhr) && i.rhr > 0) {
     const expected = AGE_NORMS.rhrExpected(i.sex);
-    add({
-      key: 'rhr',
-      label: 'Resting heart rate',
-      value: Math.round(i.rhr),
-      unit: 'bpm',
-      target: `< ${expected}`,
-      years: clamp((i.rhr - expected) * 0.15, -2, 2),
-    });
+    add({ key: 'rhr', label: 'Resting heart rate', value: Math.round(i.rhr), unit: 'bpm', target: `< ${expected}`, years: clamp((i.rhr - expected) * AGE_NORMS.rhrPerBeat, -1.5, 1.5) });
   }
-  if (i.hrv != null) {
-    const expected = AGE_NORMS.hrvExpected(i.age);
-    add({
-      key: 'hrv',
-      label: 'Heart rate variability',
-      value: Math.round(i.hrv),
-      unit: 'ms',
-      target: `> ${Math.round(expected)}`,
-      years: clamp((-(i.hrv - expected) / expected) * 4, -2, 2),
-    });
+  if (known(i.sleepHours)) {
+    add({ key: 'sleepHours', label: 'Hours of sleep', value: round(i.sleepHours, 1)!, unit: 'h', target: '7–9', years: line(i.sleepHours, [[5, 2], [6, 1], [7, 0], [7.5, -0.5], [8.5, -0.5], [9.5, 0], [11, 1]]) });
   }
-  if (i.sleepHours != null) {
-    const h = i.sleepHours;
-    const years = h < 7 ? (7 - h) * 1.2 : h > 9 ? (h - 9) * 0.6 : -0.5;
-    add({ key: 'sleepHours', label: 'Hours of sleep', value: round(h, 1)!, unit: 'h', target: '7–9', years: clamp(years, -0.5, 2) });
+  if (known(i.stepsPerDay) && known(i.activeMinPerWeek)) {
+    const steps = clamp((AGE_NORMS.stepsTarget - i.stepsPerDay) / 4000, -1, 1);
+    const active = line(i.activeMinPerWeek, [[0, 1], [AGE_NORMS.activeTarget, 0], [300, -0.75], [600, -1.25]]);
+    // Moving more is a large part of what makes VO2 max go up, so it counts half here.
+    add({ key: 'activity', label: 'Steps and exercise', value: Math.round(i.stepsPerDay), unit: 'steps a day', target: `> ${AGE_NORMS.stepsTarget.toLocaleString()}`, years: 0.5 * clamp(steps + active, -2, 2) });
   }
-  if (i.sleepConsistency != null) {
-    add({
-      key: 'sleepConsistency',
-      label: 'Sleep consistency',
-      value: Math.round(i.sleepConsistency),
-      unit: '%',
-      target: '> 75',
-      years: clamp((75 - i.sleepConsistency) / 25, -1, 1),
-    });
-  }
-  if (i.stepsPerDay != null) {
-    add({
-      key: 'steps',
-      label: 'Daily steps',
-      value: Math.round(i.stepsPerDay),
-      unit: 'steps',
-      target: `> ${AGE_NORMS.stepsTarget.toLocaleString()}`,
-      years: clamp(((AGE_NORMS.stepsTarget - i.stepsPerDay) / 2000) * 0.5, -1.5, 1.5),
-    });
-  }
-  // Health guidelines ask for 150 moderate or 75 vigorous minutes a week, or a mix. Meeting it one way is not a lack.
-  const mixed = (i.moderateMinPerWeek ?? 0) + 2 * (i.vigorousMinPerWeek ?? 0);
-  const lacking = clamp(1 - mixed / AGE_NORMS.moderateTarget, 0, 1);
-  if (i.moderateMinPerWeek != null) {
-    add({
-      key: 'moderate',
-      label: 'Zone 1 to 3 time',
-      value: Math.round(i.moderateMinPerWeek),
-      unit: 'min a week',
-      target: `> ${AGE_NORMS.moderateTarget}`,
-      years: clamp((AGE_NORMS.moderateTarget - i.moderateMinPerWeek) / AGE_NORMS.moderateTarget, -1.5, lacking),
-    });
-  }
-  if (i.vigorousMinPerWeek != null) {
-    add({
-      key: 'vigorous',
-      label: 'Zone 4 to 5 time',
-      value: Math.round(i.vigorousMinPerWeek),
-      unit: 'min a week',
-      target: `> ${AGE_NORMS.vigorousTarget}`,
-      years: clamp((AGE_NORMS.vigorousTarget - i.vigorousMinPerWeek) / AGE_NORMS.vigorousTarget, -1.5, lacking),
-    });
-  }
-  if (i.bmi != null) {
-    const distance = i.bmi < 18.5 ? 18.5 - i.bmi : i.bmi > 25 ? i.bmi - 25 : 0;
-    add({
-      key: 'bmi',
-      label: 'BMI',
-      value: round(i.bmi, 1)!,
-      unit: '',
-      target: '18.5–25',
-      years: distance === 0 ? -0.3 : clamp(distance * 0.3, 0, 2),
-    });
+  if (known(i.bmi) && i.bmi > 0) {
+    add({ key: 'bmi', label: 'BMI', value: round(i.bmi, 1)!, unit: '', target: '18.5–27', years: line(i.bmi, [[17, 1], [18.5, 0], [20, -0.3], [25, -0.3], [27, 0], [30, 0.9], [35, 2]]) });
   }
 
-  const raw = factors.reduce((sum, f) => sum + f.years, 0);
-  const offset = round(clamp(raw, -AGE_NORMS.maxOffset, AGE_NORMS.maxOffset), 1)!;
-  return { chronological: i.age, bioAge: round(i.age + offset, 1)!, offset, factors };
+  const cap = Math.min(10, i.age / 4);
+  const complete = factors.length === 5 && Number.isFinite(i.age) && i.age > 0;
+  const offset = complete ? round(clamp(factors.reduce((sum, f) => sum + f.years, 0), -cap, cap), 1)! : null;
+  return { chronological: i.age, bioAge: offset == null ? null : round(i.age + offset, 1)!, offset, factors };
 }
 
-/** Nights with the band before Cirrus Age is shown, and per period before a pace is. */
+/** Nights with the band before any of this is shown. */
 export const AGE_MIN_NIGHTS = 7;
-export const PACE_MIN_NIGHTS = 14;
 
 /** Only the band, worn overnight, produces these. Phone step counts don't make a day count. */
 export function bandNights(rows: { hrv: number | null; resp: number | null; spo2: number | null }[]): number {
   return rows.filter((r) => r.hrv != null || r.resp != null || r.spo2 != null).length;
-}
-
-/**
- * Pace of aging: how many "biological years" pass per calendar year, judged by how the
- * age offset moved between the prior 6 months and the last 30 days (about 0.29 years apart
- * between window midpoints). Damped by half to keep it from swinging wildly.
- */
-export function paceOfAging(recentOffset: number, priorOffset: number): number {
-  const elapsedYears = 0.29;
-  return round(clamp(1 + ((recentOffset - priorOffset) / elapsedYears) * 0.5, -1, 3), 1)!;
 }

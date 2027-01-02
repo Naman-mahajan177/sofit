@@ -1,5 +1,6 @@
 import { getCheckIns, getDailyRange, getHrMinutes, getNotes, getScoresRange, getWorkoutsRange } from '@/db/repo';
 import { addDays, today } from '@/lib/date';
+import { getMorning } from '@/lib/morning';
 import { round } from '@/lib/stats';
 import { napsBefore, nightOf, restingFor } from '@/scores/compute';
 import { effectiveMaxHr } from '@/scores/strain';
@@ -14,7 +15,7 @@ const clock = (t: string) => {
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 };
 
-/** The last 90 days as two sheets, newest first: one row per day, and one per workout. Times are the phone's own. */
+/** The last 90 days as three sheets, newest first: days, workouts, and what the app believed each morning. Times are the phone's own. */
 export function exportSheets(profile: Profile | null): Sheet[] {
   const to = today();
   const from = addDays(to, -89);
@@ -34,6 +35,11 @@ export function exportSheets(profile: Profile | null): Sheet[] {
       round(d.steps), round(d.calories), feel.get(d.date),
     ];
   });
+  // What the app believed each morning before training, for checking later whether it was any use.
+  const mornings = Array.from({ length: 90 }, (_, i) => getMorning(addDays(to, -i))).filter((m) => m != null).map((m) => [
+    m.date, clock(new Date(m.at).toISOString()), m.feel, m.ill ? 'yes' : 'no', m.recovery, m.steady ? 'yes' : 'no', m.caution, round(m.hrvZ, 2), round(m.rhrZ, 2), round(m.respZ, 2),
+    m.asleep, m.need, m.shortfall, m.strainBefore, m.advice, m.rules,
+  ]);
   const workouts = getWorkoutsRange(from, to).map((w) => {
     const n = notes.get(w.start);
     const start = new Date(w.start);
@@ -53,6 +59,11 @@ export function exportSheets(profile: Profile | null): Sheet[] {
       name: 'Workouts',
       head: ['Date', 'Start', 'End', 'Workout', 'From', 'Minutes', 'Distance (km)', 'Average bpm', 'Peak bpm', 'Strain', 'Effort (0-10)', 'Calories'],
       rows: workouts.sort((a, b) => `${b[0]}${b[1]}`.localeCompare(`${a[0]}${a[1]}`)),
+    },
+    {
+      name: 'Mornings',
+      head: ['Date', 'Answered', 'Felt (1-5)', 'Ill', 'Recovery %', 'Steady', 'Caution', 'HRV vs usual', 'Heart rate vs usual', 'Breathing vs usual', 'Asleep (min)', 'Needed (min)', 'Missed lately (min)', 'Strain the day before', 'Verdict', 'Rules'],
+      rows: mornings,
     },
   ];
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { type Alarm, loadAlarms, loadBedtimeReminder, nextWakeMinutes, suggestedBedtime, tonightSleepNeed } from '@/alarm/plan';
 import { formatClock, formatDuration } from '@/lib/date';
+import { payBack } from '@/scores/sleep';
 import type { Profile } from '@/store/settings';
 
 import { Panel } from '~/Panel';
@@ -25,7 +26,7 @@ export function Tonight({ profile, onClose }: { profile: Profile; onClose: () =>
   const plan = tonightSleepNeed(profile);
   const wake = nextWakeMinutes(alarms);
   const bed = suggestedBedtime(wake, plan.need);
-  const why = [plan.debt > 0 && `${formatDuration(Math.round(plan.debt / 3))} pays back lost sleep`, (plan.strain ?? 0) > 8 && `today’s strain of ${plan.strain!.toFixed(1)} adds some`, plan.naps.credit > 0 && `${plan.naps.list.length > 1 ? 'naps take' : 'your nap takes'} ${formatDuration(plan.naps.credit)} off`].filter(Boolean).join(', and ');
+  const why = [payBack(plan.debt) >= 5 && `${formatDuration(Math.round(payBack(plan.debt)))} makes up for short nights`, (plan.strain ?? 0) > 8 && `today’s strain of ${plan.strain!.toFixed(1)} adds some`, plan.naps.credit > 0 && `${plan.naps.list.length > 1 ? 'naps take' : 'your nap takes'} ${formatDuration(plan.naps.credit)} off`].filter(Boolean).join(', and ');
 
   const save = async (a: Alarm) => {
     const done = await call('saveAlarm', a);

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { ensureMorningBrief } from '@/ai/brief';
 import { AuthRequiredError, isSignedIn, signOut } from '@/api/auth';
-import { eraseSaved, openSaved, openTemporary, saveCheckIn } from '@/db/repo';
+import { eraseSaved, openSaved, openTemporary } from '@/db/repo';
+import { answerMorning } from '@/lib/morning';
 import { addDays, friendlyDate, relativeTime, today } from '@/lib/date';
 import { MIN_BASELINE } from '@/lib/stats';
 import { loadProfile, useAppStore } from '@/store/settings';
@@ -161,7 +162,7 @@ export function App() {
           </header>
           <main>
             <h1>A few things about you.</h1>
-            <p>They set your heart-rate zones, sleep need and Cirrus Age.{!PHONE && ' Use the same numbers as on your phone and both will show the same scores.'}</p>
+            <p>They set your heart-rate zones, sleep need and fitness age.{!PHONE && ' Use the same numbers as on your phone and both will show the same scores.'}</p>
             <div className="paper">
               <ProfileForm
                 initial={null}
@@ -394,7 +395,10 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
   const met = useRef(new Set<string>()).current;
   met.add(tab);
   const scored = d.score?.recovery != null;
-  const asked = !isToday || !scored || d.checkIn != null;
+  const asked = !isToday || !d.sleep || d.checkIn != null || d.skipped;
+  const [again, setAgain] = useState(false);
+  /** In the morning the sleep score waits for the answer as well. */
+  const sleepScore = !asked && hour < 15 && !d.ill ? null : (d.score?.sleep_perf ?? null);
   const recovery = asked ? (d.score?.recovery ?? null) : null;
   const peak = Math.max(0, ...line.moments.map((m) => m.bpm ?? 0));
   const words = story(d, hour, asked);
@@ -458,7 +462,12 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
             <div className="hero-words">
               <h1>{words.title}</h1>
               <p>{words.detail}</p>
-              {scored && !asked && <Feel onRate={(n) => (saveCheckIn(date, n), bump())} />}
+              {isToday && (!asked || again) && <Feel onRate={(n, ill = false) => (answerMorning(date, n, ill), setAgain(false), bump())} />}
+              {isToday && (d.checkIn != null || d.skipped) && !again && (
+                <p className="said">
+                  {d.ill ? 'You said you’re ill.' : d.checkIn ? `You rated yourself ${d.checkIn.feel} of 5.` : 'You skipped the rating.'} <button onClick={() => setAgain(true)}>{d.checkIn ? 'Change' : 'Rate now'}</button>
+                </p>
+              )}
               <p className="status">
                 {sample ? (
                   <>
@@ -475,7 +484,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
               </p>
             </div>
             <div className="gauge">
-              <Mark learning={learning} values={[(recovery ?? 0) / 100, (d.score?.sleep_perf ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
+              <Mark learning={learning} values={[(recovery ?? 0) / 100, (sleepScore ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
               <p className="pulse">{isToday && line.latest ? <><b>{Math.round(line.latest.bpm)}</b>bpm{now - line.latest.ts * 1000 < 120_000 ? ' now' : `, ${relativeTime(line.latest.ts * 1000)}`}</> : peak ? <><b>{Math.round(peak)}</b>bpm peak</> : null}</p>
               <dl>
                 <div className="g-recovery">
@@ -484,7 +493,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
                 </div>
                 <div className="g-sleep">
                   <dt>Sleep</dt>
-                  <dd className={d.score?.sleep_perf == null ? 'text' : ''}>{d.score?.sleep_perf != null ? <>{d.score.sleep_perf}<small>%</small></> : 'Not yet'}</dd>
+                  <dd className={sleepScore == null ? 'text' : ''}>{sleepScore != null ? <>{sleepScore}<small>%</small></> : d.score?.sleep_perf != null ? 'Rate first' : 'Not yet'}</dd>
                 </div>
                 <div className="g-strain">
                   <dt>Strain</dt>
@@ -526,18 +535,23 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now: 
 }
 
 /** Asked before the score is shown, so the number can't sway the answer. */
-function Feel({ onRate }: { onRate: (n: number) => void }) {
+function Feel({ onRate }: { onRate: (n: number | null, ill?: boolean) => void }) {
   return (
-    <div className="feel" role="group" aria-label="How recovered do you feel, from 1 wrecked to 5 great? Your score shows after you answer.">
+    <div className="feel" role="group" aria-label="How recovered do you feel, from 1 exhausted to 5 excellent?">
       <b>How recovered do you feel?</b>
       <div>
         {[1, 2, 3, 4, 5].map((n) => (
-          <button key={n} onClick={() => onRate(n)} aria-label={`${n} of 5${n === 1 ? ', wrecked' : n === 5 ? ', great' : ''}`}>
+          <button key={n} onClick={() => onRate(n, false)} aria-label={`${n} of 5${['', ', exhausted', ', below normal', ', normal', ', good', ', excellent'][n]}`}>
             {n}
           </button>
         ))}
+        <button className="pill soft" onClick={() => onRate(1, true)}>
+          I’m ill
+        </button>
       </div>
-      <small>1 is wrecked, 5 is great. Your recovery score shows once you’ve answered.</small>
+      <small>
+        1 is exhausted, 3 is normal, 5 is excellent. <button className="skip" onClick={() => onRate(null)}>Skip today</button>
+      </small>
     </div>
   );
 }

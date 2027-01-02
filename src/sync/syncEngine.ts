@@ -12,6 +12,7 @@ import {
   WEARABLES,
 } from '@/api/googleHealth';
 import {
+  getDailyRange,
   getHrMinutes,
   getMainSleep,
   insertHrMinutes,
@@ -52,8 +53,15 @@ const num = (v: string | number | undefined | null): number | null => {
 
 // ---- per-type mappers ----
 
+/**
+ * Google Fit on the phone works out a resting heart rate of its own, and Google hands over both. Only the band measures
+ * all night, so nothing else may stand in for it.
+ */
+export const fromBand = (p: DataPoint) => !p.dataSource?.platform || p.dataSource.platform === 'FITBIT';
+
 type DailySpec = {
   dataType: string;
+  fields: DailyField[];
   filterField: string;
   map: (p: DataPoint) => { date: string | null; fields: Partial<Record<DailyField, number | string | null>> } | undefined;
 };
@@ -61,6 +69,7 @@ type DailySpec = {
 const DAILY_SPECS: DailySpec[] = [
   {
     dataType: 'daily-resting-heart-rate',
+    fields: ['rhr'],
     filterField: 'daily_resting_heart_rate.date',
     map: (p) =>
       p.dailyRestingHeartRate && {
@@ -70,6 +79,7 @@ const DAILY_SPECS: DailySpec[] = [
   },
   {
     dataType: 'daily-heart-rate-variability',
+    fields: ['hrv', 'hrv_deep'],
     filterField: 'daily_heart_rate_variability.date',
     map: (p) =>
       p.dailyHeartRateVariability && {
@@ -82,6 +92,7 @@ const DAILY_SPECS: DailySpec[] = [
   },
   {
     dataType: 'daily-oxygen-saturation',
+    fields: ['spo2', 'spo2_low'],
     filterField: 'daily_oxygen_saturation.date',
     map: (p) =>
       p.dailyOxygenSaturation && {
@@ -94,6 +105,7 @@ const DAILY_SPECS: DailySpec[] = [
   },
   {
     dataType: 'daily-respiratory-rate',
+    fields: ['resp'],
     filterField: 'daily_respiratory_rate.date',
     map: (p) =>
       p.dailyRespiratoryRate && {
@@ -103,6 +115,7 @@ const DAILY_SPECS: DailySpec[] = [
   },
   {
     dataType: 'daily-sleep-temperature-derivations',
+    fields: ['temp_nightly', 'temp_baseline'],
     filterField: 'daily_sleep_temperature_derivations.date',
     map: (p) =>
       p.dailySleepTemperatureDerivations && {
@@ -115,6 +128,7 @@ const DAILY_SPECS: DailySpec[] = [
   },
   {
     dataType: 'daily-vo2-max',
+    fields: ['vo2max', 'cardio_fitness'],
     filterField: 'daily_vo2_max.date',
     map: (p) =>
       p.dailyVo2Max && {
@@ -129,11 +143,10 @@ async function syncDailyMetrics(start: string, endExcl: string, errors: string[]
     DAILY_SPECS.map(async (spec) => {
       try {
         const filter = `${spec.filterField} >= "${start}" AND ${spec.filterField} < "${endExcl}"`;
-        const points = await listDataPoints(spec.dataType, filter);
-        for (const p of points) {
-          const mapped = spec.map(p);
-          if (mapped?.date) upsertDaily(mapped.date, mapped.fields);
-        }
+        const mapped = (await listDataPoints(spec.dataType, filter)).filter(fromBand).map(spec.map).filter((m) => m?.date);
+        // Everything was read, so whatever an older version stored from another app goes.
+        for (const { date } of getDailyRange(start, addDays(endExcl, -1))) upsertDaily(date, Object.fromEntries(spec.fields.map((f) => [f, null])));
+        for (const m of mapped) upsertDaily(m!.date!, m!.fields);
       } catch (e) {
         if (e instanceof AuthRequiredError) throw e;
         errors.push(`${spec.dataType}: ${(e as Error).message}`);
@@ -395,8 +408,11 @@ export function syncAll(opts: { full?: boolean } = {}): Promise<SyncResult> {
   });
 }
 
-async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
+async function doSync(opts: { full?: boolean }): Promise<SyncResult> {
   const to = today();
+  // New rules can also mean reading the data differently, so everything is fetched again once.
+  const changed = kvGet<number>('scores:rules', 1) !== RULES;
+  const full = opts.full || changed;
   const last = kvGet<string | null>('sync:lastDate', null);
   let from = full || !last ? addDays(to, -(BACKFILL_DAYS - 1)) : addDays(last, -OVERLAP_DAYS);
   if (daysBetween(from, to) > BACKFILL_DAYS) from = addDays(to, -(BACKFILL_DAYS - 1));
@@ -412,14 +428,13 @@ async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
     syncDevice(errors),
   ]);
 
-  const changed = kvGet<number>('scores:rules', 1) !== RULES;
-  const redo = changed ? addDays(to, -(BACKFILL_DAYS - 1)) : from;
-  await syncNights(redo, to, errors);
+  await syncNights(from, to, errors);
 
   const profile = loadProfile();
   if (profile) {
-    recomputeScores(redo, to, profile);
-    kvSet('scores:rules', RULES);
+    recomputeScores(from, to, profile);
+    // Without the heart rates the next sync fetches everything again.
+    if (!errors.some((e) => /^(daily-resting-)?heart-rate:/.test(e))) kvSet('scores:rules', RULES);
   }
 
   const result: SyncResult = { from, to, errors, at: Date.now() };

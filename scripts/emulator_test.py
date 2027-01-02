@@ -127,7 +127,7 @@ else:
     clear_logs(); adb('install', sys.argv[2])
     # Notifications are still blocked here, as on a phone where the permission was refused.
     launch(); find('How recovered do you feel'); shot('2-day-blocked'); alive('the day with data')
-    tap(find('^4 of 5$')); time.sleep(3); shot('3-after-rating')
+    tap(find('^4 of 5, good$')); time.sleep(3); shot('3-after-rating')
     if any('How recovered do you feel' in (n.get('text') or '') for n in nodes()):
         raise SystemExit('FAIL: recovery still hidden after rating')
     print('PASS: rating reveals recovery')

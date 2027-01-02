@@ -11,7 +11,7 @@ import { runTool, TOOL_DEFINITIONS } from './tools';
 export type Brief = { date: string; text: string; at: number };
 
 // Renamed when the brief's rules change, so a brief written under the old ones isn't shown.
-const key = (date: string) => `brief3:${date}`;
+const key = (date: string) => `brief4:${date}`;
 
 export function getCachedBrief(date = today()): Brief | null {
   return kvGet<Brief | null>(key(date), null);

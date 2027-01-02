@@ -2,26 +2,37 @@ import type { SleepStage } from '@/db/types';
 import { minutesOfDay } from '@/lib/date';
 import { circularMinuteStdDev, clamp } from '@/lib/stats';
 
-/** Weights for sleep shortfall over the previous nights, most recent first. */
-const DEBT_WEIGHTS = [0.6, 0.3, 0.1];
+/** What is left of a shortfall after another night. Lost sleep adds up over days and fades over about a week. */
+const CARRY = 0.85;
+const MAX_SHORTFALL = 300;
+/** After more unknown nights than this in a row, nobody knows what is still owed. */
+const MAX_UNKNOWN = 3;
 
 /**
- * Weighted shortfall vs baseline over the last three nights, capped at 2 hours. Each figure is the night plus whatever
- * the naps before it had already covered, so sleeping less after a nap is not called a debt.
+ * Sleep missed lately, in minutes. Nights come oldest first, each with what the naps before it had already covered.
+ * An unknown night neither pays anything back nor adds anything, and a long gap starts the count again.
  */
-export function sleepDebt(baselineMin: number, previousAsleep: (number | null)[]): number {
-  let debt = 0;
-  DEBT_WEIGHTS.forEach((w, i) => {
-    const asleep = previousAsleep[i];
-    if (asleep != null) debt += Math.max(0, baselineMin - asleep) * w;
-  });
-  return Math.round(Math.min(120, debt));
+export function sleepShortfall(baselineMin: number, nights: (number | null)[]): number | null {
+  let owed: number | null = null;
+  let unknown = 0;
+  for (const asleep of nights) {
+    if (asleep == null) {
+      if (++unknown > MAX_UNKNOWN) owed = null;
+      continue;
+    }
+    unknown = 0;
+    owed = clamp(CARRY * (owed ?? 0) + baselineMin - asleep, 0, MAX_SHORTFALL);
+  }
+  return owed == null ? null : Math.round(owed);
 }
 
-/** Tonight's need: baseline, plus extra after hard days, plus a third of the debt, minus naps. */
-export function sleepNeed(opts: { baselineMin: number; dayStrain: number | null; debtMin: number; napMin?: number }) {
+/** How much of a shortfall is worth making up in one night: a fifth, and never more than an hour. */
+export const payBack = (shortfallMin: number | null) => Math.min(60, 0.2 * (shortfallMin ?? 0));
+
+/** Tonight's need: baseline, plus extra after hard days, plus part of the shortfall, minus naps. */
+export function sleepNeed(opts: { baselineMin: number; dayStrain: number | null; shortfallMin: number | null; napMin?: number }) {
   const strainAdj = opts.dayStrain != null && opts.dayStrain > 8 ? (opts.dayStrain - 8) * 3 : 0;
-  const need = opts.baselineMin + strainAdj + opts.debtMin / 3 - (opts.napMin ?? 0);
+  const need = opts.baselineMin + strainAdj + payBack(opts.shortfallMin) - (opts.napMin ?? 0);
   return Math.round(clamp(need, 300, 660));
 }
 

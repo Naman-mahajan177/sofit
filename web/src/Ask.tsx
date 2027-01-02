@@ -19,7 +19,7 @@ const DOING: Record<string, string> = {
   get_sleep: 'Looking at your sleep',
   get_workouts: 'Looking at your workouts',
   get_heart_rate_day: 'Reading your heart rate',
-  get_bio_age: 'Working out Cirrus Age',
+  get_bio_age: 'Working out fitness age',
   get_alerts_and_device: 'Checking the band',
 };
 
