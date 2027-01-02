@@ -1,0 +1,2319 @@
+diff --git a/app.json b/app.json
+index 7a195ae..66d3a4c 100644
+--- a/app.json
++++ b/app.json
+@@ -2,7 +2,7 @@
+   "expo": {
+     "name": "Cirrus",
+     "slug": "sofit",
+-    "version": "2.1.2",
++    "version": "2.2.0",
+     "orientation": "portrait",
+     "icon": "./assets/images/icon.png",
+     "scheme": "sofit",
+@@ -15,7 +15,7 @@
+     },
+     "android": {
+       "package": "com.sofit.app",
+-      "versionCode": 8,
++      "versionCode": 9,
+       "adaptiveIcon": {
+         "backgroundColor": "#07090C",
+         "foregroundImage": "./assets/images/android-icon-foreground.png",
+diff --git a/package-lock.json b/package-lock.json
+index c8027e8..122ee28 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "sofit",
+-  "version": "2.1.2",
++  "version": "2.2.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "sofit",
+-      "version": "2.1.2",
++      "version": "2.2.0",
+       "hasInstallScript": true,
+       "dependencies": {
+         "@expo/ui": "~58.0.23",
+diff --git a/package.json b/package.json
+index 736636b..2ca6d0c 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "sofit",
+-  "version": "2.1.2",
++  "version": "2.2.0",
+   "main": "expo-router/entry",
+   "dependencies": {
+     "@expo/ui": "~58.0.23",
+diff --git a/scripts/emulator_test.py b/scripts/emulator_test.py
+index 3b46082..b959039 100644
+--- a/scripts/emulator_test.py
++++ b/scripts/emulator_test.py
+@@ -127,7 +127,7 @@ else:
+     clear_logs(); adb('install', sys.argv[2])
+     # Notifications are still blocked here, as on a phone where the permission was refused.
+     launch(); find('How recovered do you feel'); shot('2-day-blocked'); alive('the day with data')
+-    tap(find('^4 of 5$')); time.sleep(3); shot('3-after-rating')
++    tap(find('^4 of 5, good$')); time.sleep(3); shot('3-after-rating')
+     if any('How recovered do you feel' in (n.get('text') or '') for n in nodes()):
+         raise SystemExit('FAIL: recovery still hidden after rating')
+     print('PASS: rating reveals recovery')
+diff --git a/src/ai/brief.ts b/src/ai/brief.ts
+index 89c31fe..bac5d38 100644
+--- a/src/ai/brief.ts
++++ b/src/ai/brief.ts
+@@ -11,7 +11,7 @@ import { runTool, TOOL_DEFINITIONS } from './tools';
+ export type Brief = { date: string; text: string; at: number };
+ 
+ // Renamed when the brief's rules change, so a brief written under the old ones isn't shown.
+-const key = (date: string) => `brief3:${date}`;
++const key = (date: string) => `brief4:${date}`;
+ 
+ export function getCachedBrief(date = today()): Brief | null {
+   return kvGet<Brief | null>(key(date), null);
+diff --git a/src/ai/prompts.ts b/src/ai/prompts.ts
+index 568cd85..4b8425d 100644
+--- a/src/ai/prompts.ts
++++ b/src/ai/prompts.ts
+@@ -1,12 +1,25 @@
+ import { loadAlarms, nextWakeMinutes, tonightSleepNeed } from '@/alarm/plan';
+-import { getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
++import { getCheckIn, getDailyRange, getScoresRange, getSleepRange } from '@/db/repo';
+ import { addDays, formatClock, formatDuration, minutesOfDay, today } from '@/lib/date';
+ import { baselineOf, mean, MIN_BASELINE, present, round } from '@/lib/stats';
+-import { sleepDebtAfter } from '@/scores/compute';
++import { isIll, verdict } from '@/lib/morning';
++import type { Advice } from '@/scores/advice';
++import { shortfallAfter } from '@/scores/compute';
+ import type { Profile } from '@/store/settings';
+ 
+ import { profileSummary } from './tools';
+ 
++/** The app's own verdict in words the coach can't read as a licence to do more. */
++const VERDICT: Record<Advice, string> = {
++  ill: 'rest, because the user said they are ill',
++  caution: 'take it easy, because breathing or skin temperature together with the heart is up',
++  easy: 'easy day',
++  'hold-back': 'hold something back',
++  mixed: 'hold something back, because good heart signals conflict with a short night or a poor feeling',
++  'go-by-feel': 'not enough to go on, so go by how the user feels',
++  'as-planned': 'no reason to change what was planned',
++};
++
+ const clock = () => new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+ 
+ /** The same plan the app shows, so the coach can't name a different bedtime. */
+@@ -46,7 +59,9 @@ function snapshot(profile: Profile): string {
+     scored
+       ? 'Recovery has a score today.'
+       : `Recovery has NO score today: the app has ${nights} earlier nights of HRV and needs ${MIN_BASELINE}. It is unknown, not good or bad.`,
+-    `Sleep debt owed tonight: ${sleepDebtAfter(end, profile)} min.`,
++    `How the user feels this morning: ${isIll(end) ? 'ill' : getCheckIn(end)?.feel ? `${getCheckIn(end)!.feel} of 5` : 'not answered yet'}.`,
++    `The app's verdict for today: ${VERDICT[verdict(end)]}.`,
++    `Sleep missed lately: ${shortfallAfter(end, profile) ?? 'unknown, too many nights missing'} min.`,
+     tonight(profile),
+     'Last 7 days:',
+     ...lines,
+@@ -58,17 +73,19 @@ export function coachSystemPrompt(profile: Profile): string {
+ Today is ${today()}. User: ${profileSummary(profile)}.
+ 
+ How the app's scores work:
+-- Recovery (0 to 100%): HRV vs the 30-day baseline (largest weight), sleeping HR, breathing rate, sleep performance. Skin temperature counts only when it is up together with sleeping HR or breathing, because a warm or cold room moves it too. Green ≥67, yellow 34 to 66, red <34.
+-- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). Estimated from Active Zone Minutes and steps when minute data is missing. It never includes how hard a workout felt.
++- Recovery (1 to 99%): how HRV (half the weight), sleeping HR, breathing rate and sleep last night compare with the user's last 30 days. It describes the body's signals and has not been shown to predict performance. Skin temperature never changes it. Green ≥67, yellow 34 to 66, red <34.
++- Strain (0 to 21): logarithmic cardiovascular load from minute-level heart rate (TRIMP). When the minutes are missing it comes from Google's zone minutes and is a low estimate. It never includes how hard a workout felt, or lifting effort.
+ - Effort (1 to 10) is how hard the user said a workout felt. Use it beside strain: high effort with low strain is normal for lifting, and the same workout feeling harder than before is a sign of tiredness.
+-- Sleep performance: hours asleep vs sleep need. Need = baseline + extra after high strain + a third of recent sleep debt, minus naps since the last night (in full up to 90 minutes a day, half after that). Falling asleep again within 90 minutes of waking counts as the same night. Naps don't change that day's recovery, which is measured overnight.
++- Sleep performance: sleep against the need. Need = baseline + extra after high strain + a fifth of the sleep missed lately (at most an hour), minus naps (the first 30 minutes in full, the next 90 by half). Back asleep within an hour counts as the same night, and between one and three hours in part. Naps don't change that day's recovery, which is measured overnight.
+ - On naps: 20 to 30 minutes before mid-afternoon suits most days. After a short night a longer one is fine. A nap ending within eight hours of bedtime can delay sleep. Regular naps over an hour go with more heart disease in studies, which doesn't show they cause it.
+-- Cirrus Age: biological age estimate from VO2 max, RHR, HRV, sleep duration and consistency, steps, zone 1-3 and zone 4-5 minutes, BMI.
++- Fitness age: an experimental index from VO2 max, resting HR, sleep, steps and exercise, and BMI. It does not measure biological age. Say so if asked.
+ 
+ Current snapshot:
+ ${snapshot(profile)}
+ 
+ Rules:
++- On training, never go beyond the app's verdict, and never suggest more or harder than the user had planned. If the user is ill, has pain or has other symptoms, say to rest, whatever the scores are.
++- When good scores conflict with how the user feels, the feeling wins.
+ - If a day has no recovery score, never describe, estimate or colour its recovery. Say it is still calibrating, and base advice on sleep and how the user feels.
+ - Never compare a number with an average marked "not enough days yet".
+ - Today's steps, calories and strain are unfinished. Never call them low compared with a full day.
+@@ -89,8 +106,8 @@ export function morningBriefPrompt(hasRecovery: boolean): string {
+     ...(hasRecovery ? ['One line verdict on recovery and why (cite the driving metric against the average).'] : []),
+     `How last night's sleep went (duration against need, notable stages or time to fall asleep).`,
+     hasRecovery
+-      ? `Today's recommended strain target (a number range on the 0 to 21 scale) and what kind of training fits.`
+-      : 'What kind of training fits today, judged on sleep alone, with a strain range on the 0 to 21 scale.',
++      ? `What the app's verdict means for the training the user had planned. No strain target, and never more than planned.`
++      : `What the app's verdict means for the training the user had planned, judged on sleep and feeling. No strain target.`,
+     'One thing to do tonight.',
+   ];
+   return `Write my morning brief for today in under ${hasRecovery ? 120 : 90} words:
+diff --git a/src/ai/tools.ts b/src/ai/tools.ts
+index 94bb833..618395c 100644
+--- a/src/ai/tools.ts
++++ b/src/ai/tools.ts
+@@ -1,12 +1,5 @@
+-import {
+-  getDailyRange,
+-  getHrMinutes,
+-  getNotes,
+-  getRecentAlerts,
+-  getScoresRange,
+-  getSleepRange,
+-  getWorkoutsRange,
+-} from '@/db/repo';
++import { getCheckIn, getDailyRange, getHrMinutes, getNotes, getRecentAlerts, getScoresRange, getSleepRange, getWorkoutsRange } from '@/db/repo';
++import { isIll } from '@/lib/morning';
+ import type { SleepRow, SleepStage } from '@/db/types';
+ import { addDays, ageFrom, daysBetween, formatClock, minutesOfDay, parseIsoDate, today } from '@/lib/date';
+ import { round } from '@/lib/stats';
+@@ -76,7 +69,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
+     function: {
+       name: 'get_bio_age',
+       description:
+-        'Cirrus Age (biological age estimate) with each contributing factor, its value, target and years added or removed, plus pace of aging.',
++        'Fitness age, an experimental index, with each factor, its value, target and years added or removed. It does not measure biological age.',
+       parameters: { type: 'object', properties: {} },
+     },
+   },
+@@ -114,6 +107,8 @@ export function runTool(name: string, args: Record<string, unknown>, profile: Pr
+         return {
+           date: d.date,
+           recovery_pct: s?.recovery ?? null,
++          felt_1_to_5: getCheckIn(d.date)?.feel || null,
++          said_ill: isIll(d.date) || undefined,
+           strain: s?.strain ?? null,
+           strain_source: details.strain?.source ?? null,
+           sleep_performance_pct: s?.sleep_perf ?? null,
+diff --git a/src/api/__tests__/source.test.ts b/src/api/__tests__/source.test.ts
+new file mode 100644
+index 0000000..22ac685
+--- /dev/null
++++ b/src/api/__tests__/source.test.ts
+@@ -0,0 +1,16 @@
++import { expect, it, jest } from '@jest/globals';
++
++jest.mock('@/db/repo', () => ({}));
++jest.mock('@/store/settings', () => ({}));
++jest.mock('@/scores/compute', () => ({}));
++jest.mock('@/api/auth', () => ({}));
++
++// eslint-disable-next-line import/first
++import { fromBand } from '@/sync/syncEngine';
++
++it('takes nightly measurements from the band only, not from Google Fit on the phone', () => {
++  const point = (platform?: string, packageName?: string) => ({ dataSource: { platform, application: packageName ? { packageName } : undefined } });
++  expect(fromBand(point('FITBIT'))).toBe(true);
++  expect(fromBand(point('HEALTH_CONNECT', 'com.google.android.apps.fitness'))).toBe(false);
++  expect(fromBand({})).toBe(true);
++});
+diff --git a/src/db/types.ts b/src/db/types.ts
+index 1fbeb09..877f73c 100644
+--- a/src/db/types.ts
++++ b/src/db/types.ts
+@@ -67,7 +67,7 @@ export type WorkoutRow = {
+ /** What the user or the app adds to a workout, keyed by its start time. */
+ export type WorkoutNote = { start: string; effort: number | null; strain: number | null; strength: number };
+ 
+-/** Morning rating, 1 (wrecked) to 5 (great). 0 means skipped. */
++/** Morning rating, 1 (exhausted) to 5 (excellent). 0 means skipped. */
+ export type CheckIn = { date: string; feel: number };
+ 
+ /** One minute of heart rate; ts is epoch seconds at the start of the minute. */
+@@ -80,6 +80,10 @@ export type RecoveryDetails = {
+   tempDev: number | null;
+   sleepPerf: number | null;
+   baselineDays: number;
++  /** Something that can come before feeling ill: warm skin with a strained heart or breathing, or fast breathing alone. */
++  caution?: 'warm' | 'breathing' | null;
++  /** False when leaving out a single earlier night would change the verdict. */
++  steady?: boolean;
+ };
+ 
+ export type StrainDetails = {
+@@ -88,12 +92,16 @@ export type StrainDetails = {
+   /** Minutes in %HRmax zones 1–5 (50–60, 60–70, 70–80, 80–90, 90+). */
+   zoneMinutes: number[];
+   maxHr: number;
++  /** Minutes of the day with a heart rate, and how many there could have been. */
++  minutes?: number;
++  of?: number;
+ };
+ 
+ export type SleepDetails = {
+   asleep: number | null;
+   need: number;
+-  debt: number;
++  /** Sleep missed lately, or null when too many nights are unknown. */
++  debt: number | null;
+   efficiency: number | null;
+   consistency: number | null;
+ };
+diff --git a/src/lib/export.ts b/src/lib/export.ts
+index 09e9e4d..1db3148 100644
+--- a/src/lib/export.ts
++++ b/src/lib/export.ts
+@@ -1,5 +1,6 @@
+ import { getCheckIns, getDailyRange, getHrMinutes, getNotes, getScoresRange, getWorkoutsRange } from '@/db/repo';
+ import { addDays, today } from '@/lib/date';
++import { getMorning } from '@/lib/morning';
+ import { round } from '@/lib/stats';
+ import { napsBefore, nightOf, restingFor } from '@/scores/compute';
+ import { effectiveMaxHr } from '@/scores/strain';
+@@ -14,7 +15,7 @@ const clock = (t: string) => {
+   return `${two(d.getHours())}:${two(d.getMinutes())}`;
+ };
+ 
+-/** The last 90 days as two sheets, newest first: one row per day, and one per workout. Times are the phone's own. */
++/** The last 90 days as three sheets, newest first: days, workouts, and what the app believed each morning. Times are the phone's own. */
+ export function exportSheets(profile: Profile | null): Sheet[] {
+   const to = today();
+   const from = addDays(to, -89);
+@@ -34,6 +35,11 @@ export function exportSheets(profile: Profile | null): Sheet[] {
+       round(d.steps), round(d.calories), feel.get(d.date),
+     ];
+   });
++  // What the app believed each morning before training, for checking later whether it was any use.
++  const mornings = Array.from({ length: 90 }, (_, i) => getMorning(addDays(to, -i))).filter((m) => m != null).map((m) => [
++    m.date, clock(new Date(m.at).toISOString()), m.feel, m.ill ? 'yes' : 'no', m.recovery, m.steady ? 'yes' : 'no', m.caution, round(m.hrvZ, 2), round(m.rhrZ, 2), round(m.respZ, 2),
++    m.asleep, m.need, m.shortfall, m.strainBefore, m.advice, m.rules,
++  ]);
+   const workouts = getWorkoutsRange(from, to).map((w) => {
+     const n = notes.get(w.start);
+     const start = new Date(w.start);
+@@ -54,6 +60,11 @@ export function exportSheets(profile: Profile | null): Sheet[] {
+       head: ['Date', 'Start', 'End', 'Workout', 'From', 'Minutes', 'Distance (km)', 'Average bpm', 'Peak bpm', 'Strain', 'Effort (0-10)', 'Calories'],
+       rows: workouts.sort((a, b) => `${b[0]}${b[1]}`.localeCompare(`${a[0]}${a[1]}`)),
+     },
++    {
++      name: 'Mornings',
++      head: ['Date', 'Answered', 'Felt (1-5)', 'Ill', 'Recovery %', 'Steady', 'Caution', 'HRV vs usual', 'Heart rate vs usual', 'Breathing vs usual', 'Asleep (min)', 'Needed (min)', 'Missed lately (min)', 'Strain the day before', 'Verdict', 'Rules'],
++      rows: mornings,
++    },
+   ];
+ }
+ 
+diff --git a/src/lib/morning.ts b/src/lib/morning.ts
+new file mode 100644
+index 0000000..b692d22
+--- /dev/null
++++ b/src/lib/morning.ts
+@@ -0,0 +1,67 @@
++import { getCheckIn, getScore, kvGet, kvSet, saveCheckIn } from '@/db/repo';
++import { addDays } from '@/lib/date';
++import type { Advice } from '@/scores/advice';
++import { adviceFor, nightOf, parseDetails, RULES } from '@/scores/compute';
++
++/**
++ * What the app believed on a morning, written down once, before the day's training. Later it shows whether the scores say
++ * anything that feeling and sleep don't. It never changes afterwards, even when the rating does.
++ */
++export type Morning = {
++  date: string;
++  at: number;
++  rules: number;
++  /** Null when skipped. A rating given after seeing the scores doesn't count, so it isn't filled in later. */
++  feel: number | null;
++  ill: boolean;
++  recovery: number | null;
++  steady: boolean;
++  caution: string | null;
++  hrvZ: number | null;
++  rhrZ: number | null;
++  respZ: number | null;
++  asleep: number | null;
++  need: number | null;
++  shortfall: number | null;
++  strainBefore: number | null;
++  advice: Advice;
++};
++
++const key = (date: string) => `morning:${date}`;
++export const getMorning = (date: string) => kvGet<Morning | null>(key(date), null);
++export const isIll = (date: string) => kvGet<boolean>(`ill:${date}`, false);
++
++export const isSkipped = (date: string) => kvGet<boolean>(`skip:${date}`, false);
++
++/** Saves the answer, or that there was none, and the first time for that date the numbers as they stood. */
++export function answerMorning(date: string, feel: number | null, ill = false) {
++  if (feel == null) kvSet(`skip:${date}`, true);
++  else {
++    saveCheckIn(date, feel);
++    kvSet(`ill:${date}`, ill);
++  }
++  if (getMorning(date)) return;
++  const score = getScore(date);
++  const d = parseDetails(score?.details_json);
++  kvSet(key(date), {
++    date,
++    at: Date.now(),
++    rules: RULES,
++    feel,
++    ill,
++    recovery: score?.recovery ?? null,
++    steady: d.recovery?.steady === true,
++    caution: d.recovery?.caution ?? null,
++    hrvZ: d.recovery?.hrvZ ?? null,
++    rhrZ: d.recovery?.rhrZ ?? null,
++    respZ: d.recovery?.respZ ?? null,
++    asleep: nightOf(date)?.asleep ?? null,
++    need: score?.sleep_need ?? null,
++    shortfall: d.sleep?.debt ?? null,
++    strainBefore: getScore(addDays(date, -1))?.strain ?? null,
++    advice: adviceFor(date, feel, ill),
++  } satisfies Morning);
++}
++
++/** Today's verdict with whatever the user has said so far. */
++export const verdict = (date: string): Advice => adviceFor(date, getCheckIn(date)?.feel || null, isIll(date));
+diff --git a/src/lib/stats.ts b/src/lib/stats.ts
+index 03a3854..ef736f8 100644
+--- a/src/lib/stats.ts
++++ b/src/lib/stats.ts
+@@ -2,6 +2,20 @@ export function clamp(v: number, lo: number, hi: number): number {
+   return Math.min(hi, Math.max(lo, v));
+ }
+ 
++/** 0 up to `a`, 1 from `b`, and a straight line between, so that nothing jumps at a limit. */
++export const ramp = (x: number, a: number, b: number) => clamp((x - a) / (b - a), 0, 1);
++
++/** Straight lines through the given points, level beyond the ends. */
++export function line(x: number, points: [number, number][]): number {
++  if (x <= points[0][0]) return points[0][1];
++  for (let i = 1; i < points.length; i++) {
++    const [a, b] = points[i - 1];
++    const [c, d] = points[i];
++    if (x <= c) return b + ((d - b) * (x - a)) / (c - a);
++  }
++  return points.at(-1)![1];
++}
++
+ export function present(values: (number | null | undefined)[]): number[] {
+   return values.filter((v): v is number => v != null && isFinite(v));
+ }
+diff --git a/src/scores/__tests__/day.test.ts b/src/scores/__tests__/day.test.ts
+new file mode 100644
+index 0000000..f682fae
+--- /dev/null
++++ b/src/scores/__tests__/day.test.ts
+@@ -0,0 +1,128 @@
++import { beforeEach, expect, it, jest } from '@jest/globals';
++
++import type { DailyRow, ScoreRow, SleepRow } from '@/db/types';
++import type { Profile } from '@/store/settings';
++import { addDays, parseIsoDate, today } from '@/lib/date';
++
++/** The whole way from stored readings to the verdict, with a small store in place of the database. */
++const mockDb = { daily: new Map<string, Partial<DailyRow>>(), sleep: [] as SleepRow[], scores: new Map<string, ScoreRow>(), hr: [] as { ts: number; bpm: number }[], kv: new Map<string, unknown>(), feel: new Map<string, number>() };
++jest.mock('@/db/repo', () => ({
++  getDaily: (d: string) => mockDb.daily.get(d) ?? null,
++  getDailyRange: (a: string, b: string) => [...mockDb.daily].filter(([d]) => d >= a && d <= b).sort(([x], [y]) => x.localeCompare(y)).map(([date, v]) => ({ rhr: null, hrv: null, resp: null, spo2: null, steps: null, vo2max: null, azm_fat: null, azm_cardio: null, azm_peak: null, night_hrv: null, night_hr: null, temp_nightly: null, ...v, date })),
++  getHrMinutes: (a: number, b: number) => mockDb.hr.filter((m) => m.ts >= a && m.ts < b),
++  getMainSleep: (d: string) => mockDb.sleep.find((s) => s.date === d && s.is_main) ?? null,
++  getSleepRange: (a: string, b: string) => mockDb.sleep.filter((s) => s.date >= a && s.date <= b),
++  getScore: (d: string) => mockDb.scores.get(d) ?? null,
++  latestDailyValue: () => null,
++  upsertScore: (s: ScoreRow) => mockDb.scores.set(s.date, s),
++  getCheckIn: (d: string) => (mockDb.feel.has(d) ? { date: d, feel: mockDb.feel.get(d) } : null),
++  saveCheckIn: (d: string, n: number) => mockDb.feel.set(d, n),
++  kvGet: (k: string, d: unknown) => mockDb.kv.get(k) ?? d,
++  kvSet: (k: string, v: unknown) => mockDb.kv.set(k, v),
++}));
++jest.mock('@/store/settings', () => ({}));
++
++/* eslint-disable import/first */
++import { answerMorning, getMorning, verdict } from '@/lib/morning';
++import { getAgeSummary, parseDetails, recomputeScores } from '../compute';
++
++const profile = { birthDate: '1999-01-01', sex: 'male', heightCm: 180, weightKg: 76, sleepBaselineMin: 420, maxHr: 193 } as Profile;
++const day = addDays(today(), -1);
++const at = (date: string, min: number) => parseIsoDate(date).getTime() / 1000 + min * 60;
++const wear = (date: string, from: number, bpms: number[]) => bpms.forEach((bpm, i) => mockDb.hr.push({ ts: at(date, from + i), bpm }));
++const night = (date: string, asleep: number) =>
++  mockDb.sleep.push({ id: date, date, start: new Date(at(date, 30) * 1000).toISOString(), end: new Date(at(date, 30 + asleep + 20) * 1000).toISOString(), is_main: 1, minutes_asleep: asleep, minutes_in_period: asleep + 20, stages_json: null } as SleepRow);
++const score = (date = day) => (recomputeScores(date, date, profile), mockDb.scores.get(date)!);
++
++beforeEach(() => {
++  mockDb.daily.clear(); mockDb.scores.clear(); mockDb.kv.clear(); mockDb.feel.clear();
++  mockDb.sleep = []; mockDb.hr = [];
++});
++
++it('has no strain for a day known only from the phone’s steps', () => {
++  mockDb.daily.set(day, { steps: 10_000 });
++  expect(score().strain).toBeNull();
++  wear(day, 600, [75]);
++  expect(score().strain).toBeNull();
++});
++
++it('never loses work to quiet minutes that arrive later', () => {
++  mockDb.daily.set(day, { rhr: 60, azm_fat: 20, azm_cardio: 20, azm_peak: 10 });
++  const first = score().strain!;
++  expect(first).toBeGreaterThan(4);
++  const seen = [360, 360].map((n, k) => (wear(day, 720 + k * 360, Array(n).fill(70)), score().strain!));
++  expect(seen).toEqual([first, first]);
++});
++
++it('adds the unmeasured half of a workout, and says what is missing', () => {
++  mockDb.daily.set(day, { rhr: 60, azm_fat: 0, azm_cardio: 120, azm_peak: 0 });
++  wear(day, 600, Array(30).fill(165));
++  const s = score();
++  expect(s.strain!).toBeGreaterThan(10);
++  expect(parseDetails(s.details_json).strain).toMatchObject({ source: 'heart-rate', minutes: 30, of: 1440 });
++});
++
++const weeks = (n: number) => {
++  for (let i = 1; i <= n; i++) {
++    const d = addDays(day, -i);
++    mockDb.daily.set(d, { hrv: 60, rhr: 60, resp: 13, temp_nightly: 34 });
++    night(d, 420);
++  }
++};
++
++it('puts a reported illness and a warning sign above a good score', () => {
++  weeks(7);
++  mockDb.daily.set(day, { hrv: 75, rhr: 60, resp: 16, temp_nightly: 35.5 });
++  night(day, 400);
++  expect(score().recovery!).toBeGreaterThanOrEqual(67);
++  answerMorning(day, 3, false);
++  expect(verdict(day)).toBe('caution');
++  answerMorning(day, 3, true);
++  expect(verdict(day)).toBe('ill');
++});
++
++it('keeps the first answer of a morning for later, whatever is changed afterwards', () => {
++  weeks(8);
++  mockDb.daily.set(day, { hrv: 75, rhr: 56, resp: 12, temp_nightly: 34 });
++  night(day, 420);
++  const s = score();
++  answerMorning(day, 4, false);
++  answerMorning(day, 1, false);
++  expect(getMorning(day)).toMatchObject({ feel: 4, recovery: s.recovery, steady: true, advice: 'as-planned', asleep: 420, need: 420 });
++  expect(verdict(day)).toBe('easy');
++});
++
++it('takes a skipped rating as unknown, and never as an ordinary day', () => {
++  weeks(8);
++  mockDb.daily.set(day, { hrv: 75, rhr: 56, resp: 12, temp_nightly: 34 });
++  night(day, 420);
++  score();
++  answerMorning(day, null);
++  expect(verdict(day)).toBe('go-by-feel');
++  // Rated after seeing the scores: it counts for today's advice, but not as a blind answer.
++  answerMorning(day, 5);
++  expect(verdict(day)).toBe('as-planned');
++  expect(getMorning(day)).toMatchObject({ feel: null, advice: 'go-by-feel' });
++});
++
++it('does not reassure after too few nights or a short one', () => {
++  weeks(4);
++  mockDb.daily.set(day, { hrv: 75, rhr: 56, resp: 12, temp_nightly: 34 });
++  night(day, 420);
++  score();
++  mockDb.feel.set(day, 4);
++  expect(verdict(day)).toBe('go-by-feel');
++  weeks(8);
++  mockDb.sleep = mockDb.sleep.filter((x) => x.date !== day);
++  night(day, 313);
++  expect(score().recovery!).toBeGreaterThanOrEqual(67);
++  expect(verdict(day)).toBe('mixed');
++});
++
++it('shows the parts of fitness age but no number without VO2 max', () => {
++  weeks(8);
++  for (const [d, v] of mockDb.daily) mockDb.daily.set(d, { ...v, steps: 8000, azm_fat: 20 });
++  const a = getAgeSummary(profile);
++  expect(a).toMatchObject({ ready: true, offset: null, bioAge: null });
++  expect(a.factors.length).toBe(4);
++});
+diff --git a/src/scores/__tests__/naps.test.ts b/src/scores/__tests__/naps.test.ts
+index 2bec726..709eb50 100644
+--- a/src/scores/__tests__/naps.test.ts
++++ b/src/scores/__tests__/naps.test.ts
+@@ -15,7 +15,7 @@ jest.mock('@/db/repo', () => ({
+ jest.mock('@/store/settings', () => ({}));
+ 
+ // eslint-disable-next-line import/first
+-import { needAfter, nightOf } from '../compute';
++import { napsBefore, needAfter, nightOf } from '../compute';
+ 
+ const row = (start: string, end: string, asleep: number, is_main = 1) =>
+   ({ id: start, date: end.slice(0, 10), start: new Date(start).toISOString(), end: new Date(end).toISOString(), is_main, minutes_asleep: asleep }) as SleepRow;
+@@ -27,17 +27,30 @@ it('takes a nap off tonight, and does not call the shorter night after it a debt
+   mockSleep = [full];
+   expect(needAfter('2026-12-31', profile).need).toBe(420);
+   mockSleep = [full, nap];
+-  expect(needAfter('2026-12-31', profile)).toMatchObject({ need: 330, debt: 0 });
++  expect(needAfter('2026-12-31', profile)).toMatchObject({ need: 360, debt: 0 });
+   // Sleeping exactly what was left to sleep.
+-  mockSleep = [full, nap, row('2027-01-01T01:30', '2027-01-01T07:10', 330)];
++  mockSleep = [full, nap, row('2027-01-01T01:00', '2027-01-01T07:10', 360)];
+   expect(needAfter('2027-01-01', profile)).toMatchObject({ need: 420, debt: 0 });
+-  // The same short night without a nap is a debt.
+-  mockSleep = [full, row('2027-01-01T01:30', '2027-01-01T07:10', 330)];
+-  expect(needAfter('2027-01-01', profile)).toMatchObject({ need: 438, debt: 54 });
++  // The same short night without a nap is missed sleep.
++  mockSleep = [full, row('2027-01-01T01:00', '2027-01-01T07:10', 360)];
++  expect(needAfter('2027-01-01', profile)).toMatchObject({ need: 432, debt: 60 });
+ });
+ 
+ it('counts going back to sleep as last night, and nothing twice', () => {
+   mockSleep = [row('2027-01-01T01:40', '2027-01-01T06:00', 240), row('2027-01-01T07:00', '2027-01-01T08:10', 60, 0), row('2027-01-01T13:00', '2027-01-01T13:30', 25, 0), row('2027-01-01T17:00', '2027-01-01T17:40', 35, 0)];
+-  expect(nightOf('2027-01-01')?.asleep).toBe(300);
+-  expect(needAfter('2027-01-01', profile).naps).toMatchObject({ minutes: 60, credit: 60 });
++  expect(nightOf('2027-01-01')).toMatchObject({ asleep: 300, counted: 300 });
++  expect(needAfter('2027-01-01', profile).naps).toMatchObject({ minutes: 60, credit: 45 });
++});
++
++it('splits sleep after a long break between the night and the next one’s naps', () => {
++  const at = (gap: number) => {
++    const back = new Date('2027-01-01T04:00').getTime() + gap * 60_000;
++    mockSleep = [row('2027-01-01T00:00', '2027-01-01T04:00', 235), { ...row('2027-01-01T04:00', '2027-01-01T08:00', 205, 0), id: 'b', start: new Date(back).toISOString(), end: new Date(back + 210 * 60_000).toISOString() }];
++    const n = nightOf('2027-01-01')!;
++    return { asleep: n.asleep, counted: Math.round(n.counted!), later: Math.round(n.later), list: napsBefore('2027-01-02').list.length, credit: napsBefore('2027-01-02').credit };
++  };
++  expect(at(85)).toEqual({ asleep: 440, counted: 397, later: 43, list: 0, credit: 36 });
++  expect(at(95)).toEqual({ asleep: 440, counted: 380, later: 60, list: 0, credit: 45 });
++  // Mostly a nap by now: listed as one, but the part that counted for the night isn't taken off tonight as well.
++  expect(at(150)).toEqual({ asleep: 235, counted: 286, later: 154, list: 1, credit: 75 });
+ });
+diff --git a/src/scores/__tests__/scores.test.ts b/src/scores/__tests__/scores.test.ts
+index 3a4127c..6e23383 100644
+--- a/src/scores/__tests__/scores.test.ts
++++ b/src/scores/__tests__/scores.test.ts
+@@ -2,13 +2,14 @@ import { describe, expect, it } from '@jest/globals';
+ 
+ import { baselineOf } from '@/lib/stats';
+ 
+-import { bandNights, computeBioAge, paceOfAging } from '../age';
+-import { computeRecovery } from '../recovery';
++import { advise, type AdviceInput } from '../advice';
++import { type AgeInputs, bandNights, computeFitnessAge } from '../age';
++import { computeRecovery, isSteady } from '../recovery';
+ import { nightLevel } from '../night';
+-import { isLateNap, napCredit, napsBetween, nightPieces, pickNight } from '../naps';
++import { isLateNap, napCredit, napsBetween, nightPieces, nightShares, pickNight } from '../naps';
+ import { temperatureShift } from '../temperature';
+-import { fallAsleepMinutes, sleepConsistency, sleepDebt, sleepNeed, sleepPerformance } from '../sleep';
+-import { estimateTrimpFromDaily, maxHeartRate, strainFromTrimp, trimpFromMinutes } from '../strain';
++import { fallAsleepMinutes, payBack, sleepConsistency, sleepNeed, sleepPerformance, sleepShortfall } from '../sleep';
++import { googleZones, maxHeartRate, strainFromTrimp, trimpFromMinutes, unmatchedZones, zoneLoad } from '../strain';
+ 
+ describe('strain', () => {
+   it('estimates max heart rate from age', () => {
+@@ -21,10 +22,16 @@ describe('strain', () => {
+     expect(strainFromTrimp(10_000)).toBe(21);
+   });
+ 
+-  it('ignores minutes below 50% of max HR and buckets the rest into zones', () => {
+-    const { trimp, zoneMinutes } = trimpFromMinutes([80, 100, 170], 60, 187, 'male');
+-    expect(trimp).toBeCloseTo(3.2932, 3);
+-    expect(zoneMinutes).toEqual([1, 0, 0, 0, 1]);
++  const strain = (bpms: number[]) => strainFromTrimp(trimpFromMinutes(bpms, 60, 193, 'male').trimp);
++
++  it('scores workouts as before and sorts minutes into zones', () => {
++    expect([120, 150, 175].map((b) => strain(Array(45).fill(b)))).toEqual([3.9, 8, 12.2]);
++    expect(trimpFromMinutes([80, 100, 170], 60, 187, 'male').zoneMinutes).toEqual([1, 0, 0, 0, 1]);
++  });
++
++  it('has no step where a heart rate starts to count', () => {
++    const four = [95, 96, 97, 98].map((b) => trimpFromMinutes(Array(240).fill(b), 60, 193, 'male').trimp);
++    for (let i = 1; i < four.length; i++) expect(four[i] - four[i - 1]).toBeLessThan(5);
+   });
+ 
+   it('weights female TRIMP with the female coefficients', () => {
+@@ -33,21 +40,64 @@ describe('strain', () => {
+     expect(female).not.toBeCloseTo(male, 3);
+   });
+ 
+-  it('estimates TRIMP from zone minutes and steps', () => {
+-    expect(estimateTrimpFromDaily({ steps: 10_000, azm_fat: 20, azm_cardio: 20, azm_peak: 0 })).toBe(47);
++  it('halves Google’s double credits, and knows nothing from zero', () => {
++    expect(googleZones({ azm_fat: 18, azm_cardio: 4, azm_peak: 0 })).toEqual([18, 2, 0]);
++    expect(googleZones({ azm_fat: null, azm_cardio: null, azm_peak: null })).toBeNull();
++    expect(googleZones(null)).toBeNull();
++  });
++
++  const google = { restingHr: 60, age: 27 }; // a maximum of 193
++  it('adds only the zone minutes that heart rate doesn’t cover', () => {
++    const half = Array(30).fill(160);
++    const left = unmatchedZones([0, 60, 0], half, 1410, google);
++    expect(left).toEqual([0, 30, 0]);
++    expect(strainFromTrimp(trimpFromMinutes(half, 60, 193, 'male').trimp + zoneLoad(left, google, { restingHr: 60, maxHr: 193, sex: 'male' }))).toBe(10);
++  });
++
++  it('leaves a complete day as it was measured, even when Google’s zones start elsewhere', () => {
++    const day = [...Array(1380).fill(60), ...Array(60).fill(114)];
++    expect(unmatchedZones([60, 0, 0], day, 0, { restingHr: 60, age: 17 })).toEqual([0, 0, 0]);
++    expect(unmatchedZones([60, 0, 0], day.slice(50), 50, { restingHr: 60, age: 17 })).toEqual([0, 0, 0]);
++  });
++
++  it('never counts a zone minute as more than it can have been, whoever’s resting and maximum heart rate differ', () => {
++    for (const sex of ['male', 'female'] as const)
++      for (const theirs of [55, 60, 67, 74])
++        for (const restingHr of [55, 60, 67, 74])
++          for (const maxHr of [185, 193, 205])
++            for (let b = theirs; b <= 205; b++) {
++              const h = (b - theirs) / (199 - theirs);
++              const z = [h >= 0.4 && h < 0.6, h >= 0.6 && h < 0.85, h >= 0.85].map(Number) as [number, number, number];
++              expect(zoneLoad(z, { restingHr: theirs, age: 21 }, { restingHr, maxHr, sex })).toBeLessThanOrEqual(trimpFromMinutes([b], restingHr, maxHr, sex).trimp + 1e-9);
++            }
++  });
++
++  it('keeps an hour at 116 bpm at what it was, when Google had a lower resting heart rate that day', () => {
++    const ours = { restingHr: 67, maxHr: 193, sex: 'male' as const };
++    const measured = strainFromTrimp(trimpFromMinutes(Array(60).fill(116), 67, 193, 'male').trimp);
++    expect(strainFromTrimp(zoneLoad([60, 0, 0], { restingHr: 60, age: 21 }, ours))).toBeLessThanOrEqual(measured);
+   });
+ });
+ 
+ describe('sleep', () => {
+-  it('weights recent shortfalls most', () => {
+-    expect(sleepDebt(450, [390, 450, 300])).toBe(51);
+-    expect(sleepDebt(450, [null, null, null])).toBe(0);
++  it('adds lost sleep up over days, and lets it fade', () => {
++    expect([1, 2, 5].map((n) => sleepShortfall(420, Array(n).fill(360)))).toEqual([60, 111, 223]);
++    expect(sleepShortfall(420, [332])).toBe(88);
++    expect(sleepShortfall(420, [360, 360, 540])).toBe(0);
+   });
+ 
+-  it('raises need after hard days and with debt', () => {
+-    expect(sleepNeed({ baselineMin: 450, dayStrain: 14, debtMin: 51 })).toBe(485);
+-    expect(sleepNeed({ baselineMin: 450, dayStrain: 5, debtMin: 0 })).toBe(450);
+-    expect(sleepNeed({ baselineMin: 450, dayStrain: null, debtMin: 0, napMin: 30 })).toBe(420);
++  it('pays nothing back on unknown nights, and starts again after a long gap', () => {
++    expect(sleepShortfall(420, [300, null, null, null])).toBe(120);
++    expect(sleepShortfall(420, [300, null, null, null, null])).toBeNull();
++    expect(sleepShortfall(420, [180, ...Array(30).fill(null), 420])).toBe(0);
++    expect(sleepShortfall(420, [null, null])).toBeNull();
++  });
++
++  it('raises need after hard days and short nights, within bounds', () => {
++    expect(sleepNeed({ baselineMin: 420, dayStrain: 6, shortfallMin: 88 })).toBe(438);
++    expect(sleepNeed({ baselineMin: 450, dayStrain: 14, shortfallMin: null })).toBe(468);
++    expect(payBack(300)).toBe(60);
++    expect(sleepNeed({ baselineMin: 300, dayStrain: null, shortfallMin: null, napMin: 75 })).toBe(300);
+   });
+ 
+   it('caps performance at 100%', () => {
+@@ -99,13 +149,37 @@ describe('recovery', () => {
+     expect(computeRecovery({ ...onBaseline, rhr: 68 }, baseline).score!).toBeLessThan(base);
+   });
+ 
+-  it('counts a warmer night only when the heart or breathing is up too, and never a cold one', () => {
+-    const base = computeRecovery(onBaseline, baseline).score!;
+-    expect(computeRecovery({ ...onBaseline, tempDev: 1.2 }, baseline).score).toBe(base);
+-    expect(computeRecovery({ ...onBaseline, tempDev: -2 }, baseline).score).toBe(base);
+-    const racing = { ...onBaseline, rhr: 66 };
+-    expect(computeRecovery({ ...racing, tempDev: 1.2 }, baseline).score!).toBeLessThan(computeRecovery(racing, baseline).score!);
+-    expect(computeRecovery({ ...racing, tempDev: -2 }, baseline).score).toBe(computeRecovery(racing, baseline).score);
++  it('never changes for skin temperature, but cautions when something else is up as well', () => {
++    const run = (o: object) => computeRecovery({ ...onBaseline, ...o }, baseline);
++    expect(run({ tempDev: 3 }).score).toBe(run({}).score);
++    expect(run({ tempDev: 3 }).details.caution).toBeNull();
++    expect(run({ rhr: 66, tempDev: 1.2 }).score).toBe(run({ rhr: 66 }).score);
++    expect(run({ rhr: 66, tempDev: 1.2 }).details.caution).toBe('warm');
++    expect(run({ rhr: 66, tempDev: -2 }).details.caution).toBeNull();
++    expect(run({ resp: 18 }).details.caution).toBe('breathing');
++  });
++
++  it('needs more than HRV, and ignores empty entries in the history', () => {
++    expect(computeRecovery({ ...onBaseline, rhr: null, resp: null }, baseline).score).toBeNull();
++    const gaps = { ...baseline, hrv: [...baseline.hrv, null, 0] };
++    expect(computeRecovery(onBaseline, gaps).score).toBe(62);
++  });
++
++  const same = (n: number) => ({ hrv: Array(n).fill(60), rhr: Array(n).fill(60), resp: Array(n).fill(13) });
++  it('moves by a point or so for a tenth of a beat or breath, however steady the history', () => {
++    for (const n of [4, 10, 30])
++      for (let x = -6; x < 6; x += 0.1) {
++        const at = (rhr: number, resp: number) => computeRecovery({ hrv: 60, rhr, resp, tempDev: 2, sleepPerf: 85 }, same(n)).score!;
++        expect(Math.abs(at(60 + x + 0.1, 13) - at(60 + x, 13))).toBeLessThanOrEqual(1);
++        expect(Math.abs(at(60, 13 + x / 4 + 0.1) - at(60, 13 + x / 4))).toBeLessThanOrEqual(2);
++      }
++  });
++
++  it('knows when one night decides the verdict', () => {
++    const t = { hrv: 75, rhr: 56, resp: 12, tempDev: 0, sleepPerf: 93 };
++    expect(isSteady(t, same(4))).toBe(false);
++    expect(isSteady(t, same(7))).toBe(true);
++    expect(isSteady({ ...t, hrv: 64, rhr: 60, resp: 13, sleepPerf: 85 }, { ...same(7), hrv: [180, ...Array(6).fill(60)] })).toBe(false);
+   });
+ 
+   it('gets used to a colder or warmer place within a few nights', () => {
+@@ -162,87 +236,76 @@ describe('recovery in the first weeks', () => {
+     expect(score).toBeLessThan(60);
+   });
+ 
+-  it('trusts the user’s own spread once there is enough of it', () => {
+-    const steady = Array.from({ length: 30 }, (_, i) => 55 + (i % 2));
+-    const few = computeRecovery({ hrv: 48, rhr: null, resp: null, tempDev: null, sleepPerf: null }, { hrv: steady.slice(0, 4), rhr: [], resp: [] }).score!;
+-    const many = computeRecovery({ hrv: 48, rhr: null, resp: null, tempDev: null, sleepPerf: null }, { hrv: steady, rhr: [], resp: [] }).score!;
+-    expect(many).toBeLessThan(few);
++  it('calls the same dip less unusual for someone whose HRV always moves a lot', () => {
++    const score = (hrv: number[]) => computeRecovery({ hrv: 46, rhr: 60, resp: null, tempDev: null, sleepPerf: null }, { hrv, rhr: Array(30).fill(60), resp: [] }).score!;
++    const calm = Array.from({ length: 30 }, (_, i) => 55 + (i % 2));
++    const lively = Array.from({ length: 30 }, (_, i) => (i % 2 ? 75 : 41));
++    expect(score(lively)).toBeGreaterThan(score(calm) + 10);
+   });
+ });
+ 
+-describe('bio age', () => {
+-  const empty = {
+-    age: 30,
+-    sex: 'male' as const,
+-    vo2max: null,
+-    rhr: null,
+-    hrv: null,
+-    sleepHours: null,
+-    sleepConsistency: null,
+-    stepsPerDay: null,
+-    moderateMinPerWeek: null,
+-    vigorousMinPerWeek: null,
+-    bmi: null,
+-  };
++describe('what to do today', () => {
++  const good: AdviceInput = { recovery: 80, slept: 1, feel: 4, ill: false, caution: false, steady: true };
++  const a = (o: Partial<AdviceInput>) => advise({ ...good, ...o });
+ 
+-  it('equals chronological age with no data', () => {
+-    const r = computeBioAge(empty);
+-    expect(r.bioAge).toBe(30);
+-    expect(r.factors).toHaveLength(0);
+-  });
+-
+-  it('takes 4.5 years off for VO2 max 10 above the age norm', () => {
+-    // Male norm at 30 is 45 − 0.33 × 5 = 43.35.
+-    const r = computeBioAge({ ...empty, vo2max: 53.35 });
+-    expect(r.factors[0].years).toBe(-4.5);
+-    expect(r.bioAge).toBe(25.5);
+-  });
+-
+-  it('accepts hard exercise instead of moderate, and the other way round', () => {
+-    const years = (moderateMinPerWeek: number, vigorousMinPerWeek: number) => computeBioAge({ ...empty, moderateMinPerWeek, vigorousMinPerWeek }).factors.map((f) => f.years);
+-    expect(Math.max(...years(0, 80))).toBeLessThanOrEqual(0);
+-    expect(Math.max(...years(160, 0))).toBeLessThanOrEqual(0);
+-    expect(years(0, 0)).toEqual([1, 1]);
+-  });
+-
+-  it('clamps the total offset to ±10 years', () => {
+-    const r = computeBioAge({
+-      ...empty,
+-      vo2max: 15,
+-      rhr: 95,
+-      hrv: 10,
+-      sleepHours: 4,
+-      sleepConsistency: 10,
+-      stepsPerDay: 500,
+-      moderateMinPerWeek: 0,
+-      vigorousMinPerWeek: 0,
+-      bmi: 38,
+-    });
+-    expect(r.offset).toBe(10);
+-    expect(r.bioAge).toBe(40);
+-  });
+-
+-  it('rewards a fit profile', () => {
+-    const r = computeBioAge({
+-      ...empty,
+-      vo2max: 52,
+-      rhr: 50,
+-      hrv: 75,
+-      sleepHours: 7.8,
+-      sleepConsistency: 90,
+-      stepsPerDay: 12_000,
+-      moderateMinPerWeek: 300,
+-      vigorousMinPerWeek: 120,
+-      bmi: 22.5,
+-    });
+-    expect(r.bioAge).toBeLessThan(25);
+-    expect(r.factors.every((f) => f.status === 'good')).toBe(true);
+-  });
+-
+-  it('computes pace of aging from the change in offset', () => {
+-    expect(paceOfAging(0, 0)).toBe(1);
+-    expect(paceOfAging(-1, -0.5)).toBe(0.1);
+-    expect(paceOfAging(5, -5)).toBe(3);
++  it('puts illness first, then feeling, then warning signs', () => {
++    expect(a({ ill: true })).toBe('ill');
++    expect(a({ feel: 1 })).toBe('easy');
++    expect(a({ feel: 1, recovery: null, slept: null })).toBe('easy');
++    expect(a({ caution: true })).toBe('caution');
++    expect(a({ feel: 2 })).toBe('mixed');
++  });
++
++  it('never takes silence for good news', () => {
++    for (const o of [{ steady: undefined }, { steady: false }, { feel: null }, { recovery: null }, { slept: null }]) expect(a(o)).toBe('go-by-feel');
++    expect(a({})).toBe('as-planned');
++  });
++
++  it('does not call a short night fine', () => {
++    expect(a({ slept: 312 / 420 })).toBe('mixed');
++    expect(a({ slept: 313 / 420 })).toBe('mixed');
++    expect(a({ slept: 0.89 })).toBe('mixed');
++    expect(a({ slept: 0.8, recovery: null })).toBe('hold-back');
++  });
++
++  it('never asks for more when anything gets worse', () => {
++    const rank = { ill: 0, easy: 1, caution: 1, 'hold-back': 2, mixed: 2, 'go-by-feel': 3, 'as-planned': 4 };
++    const go = (recovery: number, slept: number, feel: number) => rank[a({ recovery, slept, feel })];
++    for (let r = 1; r < 99; r++)
++      for (let s = 0; s < 1; s += 0.05)
++        for (let f = 1; f < 5; f++) {
++          expect(go(r, s, f)).toBeLessThanOrEqual(go(r + 1, s, f));
++          expect(go(r, s, f)).toBeLessThanOrEqual(go(r, s + 0.05, f));
++          expect(go(r, s, f)).toBeLessThanOrEqual(go(r, s, f + 1));
++        }
++  });
++});
++
++describe('fitness age', () => {
++  const plain: AgeInputs = { age: 21, sex: 'male', vo2max: 46.32, rhr: 62, sleepHours: 7, stepsPerDay: 8000, activeMinPerWeek: 150, bmi: 27 };
++  const years = (o: Partial<AgeInputs>) => computeFitnessAge({ ...plain, ...o }).offset;
++
++  it('is the real age for someone exactly as expected', () => {
++    expect(computeFitnessAge(plain)).toMatchObject({ offset: 0, bioAge: 21 });
++  });
++
++  it('has no number until every part is there, and never an invalid one', () => {
++    for (const k of ['vo2max', 'rhr', 'sleepHours', 'stepsPerDay', 'activeMinPerWeek', 'bmi'] as const)
++      for (const bad of [null, NaN]) expect(computeFitnessAge({ ...plain, [k]: bad })).toMatchObject({ offset: null, bioAge: null });
++    expect(years({ age: NaN })).toBeNull();
++  });
++
++  it('follows the published risks', () => {
++    expect(years({ vo2max: 56.32 })).toBe(-4.6);
++    expect(years({ rhr: 72 })).toBe(1);
++    expect(computeFitnessAge({ ...plain, sex: 'female', rhr: 65 }).factors.find((f) => f.key === 'rhr')!.years).toBe(0);
++  });
++
++  it('has no jumps and a limit that grows with age', () => {
++    expect(Math.abs(years({ sleepHours: 6.98 })! - years({ sleepHours: 7 })!)).toBeLessThan(0.11);
++    const fit = { vo2max: 62, rhr: 45, sleepHours: 8, stepsPerDay: 15_000, activeMinPerWeek: 700, bmi: 22 };
++    expect(computeFitnessAge({ ...plain, ...fit }).offset).toBe(-5.2);
++    expect(computeFitnessAge({ ...plain, ...fit, age: 45, vo2max: 60 }).offset).toBeGreaterThanOrEqual(-10);
+   });
+ });
+ 
+@@ -263,10 +326,6 @@ describe('first week with the band', () => {
+     expect(sleepConsistency(nights)).toBe(100);
+     expect(sleepConsistency(nights, 4)).toBeNull();
+   });
+-
+-  it('owes about 70 minutes after his 5 h 32 m night', () => {
+-    expect(sleepDebt(450, [332, 450, 520])).toBe(71);
+-  });
+ });
+ 
+ describe('naps', () => {
+@@ -286,8 +345,18 @@ describe('naps', () => {
+     expect(naps.map((n) => n.id)).toEqual(['a', 'b']);
+   });
+ 
+-  it('counts 90 minutes a day in full and half of the rest', () => {
+-    expect([0, 25, 90, 180].map(napCredit)).toEqual([0, 25, 90, 135]);
++  it('counts half an hour in full and the next hour and a half by half', () => {
++    expect([0, 25, 30, 90, 120, 300].map(napCredit)).toEqual([0, 25, 30, 60, 75, 75]);
++  });
++
++  it('fades a piece of sleep from night to nap, without losing a minute', () => {
++    const after = (gap: number) => {
++      const start = new Date(night.end).getTime() + gap * 60_000;
++      const piece = { ...s('p', '01T09:00', '01T12:00', 205), start: new Date(start).toISOString(), end: new Date(start + 205 * 60_000).toISOString() };
++      return nightShares(night, [piece]).find((p) => p.s.id === 'p')?.share ?? 0;
++    };
++    expect([30, 60, 120, 180, 240].map(after)).toEqual([1, 1, 0.5, 0, 0]);
++    expect(after(85) - after(95)).toBeLessThan(0.1);
+   });
+ 
+   it('never takes a nap for the night', () => {
+diff --git a/src/scores/advice.ts b/src/scores/advice.ts
+new file mode 100644
+index 0000000..02fefa6
+--- /dev/null
++++ b/src/scores/advice.ts
+@@ -0,0 +1,45 @@
++import { recoveryLevel } from './recovery';
++
++/** What the numbers say about today's training. None of these asks for more than was planned. */
++export type Advice =
++  | 'ill'
++  | 'caution'
++  | 'easy'
++  | 'hold-back'
++  | 'mixed'
++  | 'go-by-feel'
++  | 'as-planned';
++
++export type AdviceInput = {
++  recovery: number | null;
++  /** Minutes asleep against the need, not rounded. */
++  slept: number | null;
++  /** 1 to 5, or null when not asked yet. */
++  feel: number | null;
++  ill: boolean;
++  caution: boolean;
++  /** Has to be known to be true. */
++  steady: boolean | undefined;
++};
++
++/** Below this a night is short enough to hold back, whatever the heart says. */
++export const SHORT_NIGHT = 0.75;
++/** Below this nobody is told that all is well. */
++export const ENOUGH_SLEEP = 0.9;
++
++/**
++ * One rule for every screen and for the coach. The first thing that speaks against training decides, and silence on any
++ * point counts as not knowing, never as good news.
++ */
++export function advise(i: AdviceInput): Advice {
++  if (i.ill) return 'ill';
++  if (i.feel === 1) return 'easy';
++  if (i.caution) return 'caution';
++  const level = i.recovery == null ? null : recoveryLevel(i.recovery);
++  if (level === 0) return 'easy';
++  if (i.feel === 2 || (i.slept != null && i.slept < SHORT_NIGHT)) return level === 2 ? 'mixed' : 'hold-back';
++  if (level === 1) return 'hold-back';
++  if (i.slept != null && i.slept < ENOUGH_SLEEP) return level === 2 ? 'mixed' : 'hold-back';
++  if (i.slept == null || i.feel == null || level == null || i.steady !== true) return 'go-by-feel';
++  return 'as-planned';
++}
+diff --git a/src/scores/age.ts b/src/scores/age.ts
+index 5ed9101..07a0483 100644
+--- a/src/scores/age.ts
++++ b/src/scores/age.ts
+@@ -1,32 +1,20 @@
+-import { clamp, round } from '@/lib/stats';
++import { clamp, line, round } from '@/lib/stats';
+ import type { Sex } from '@/store/settings';
+ 
+ export type AgeInputs = {
+   age: number;
+   sex: Sex;
+   vo2max: number | null;
++  /** Awake resting heart rate, which is what the studies behind it measured. */
+   rhr: number | null;
+-  hrv: number | null;
+   sleepHours: number | null;
+-  sleepConsistency: number | null;
+   stepsPerDay: number | null;
+-  /** Fat-burn zone (roughly HR zones 1–3) minutes per week. */
+-  moderateMinPerWeek: number | null;
+-  /** Cardio + peak zone (roughly HR zones 4–5) minutes per week. */
+-  vigorousMinPerWeek: number | null;
++  /** Google's zone minutes, where a hard minute counts twice, as in the health guidelines. */
++  activeMinPerWeek: number | null;
+   bmi: number | null;
+ };
+ 
+-export type AgeFactorKey =
+-  | 'vo2max'
+-  | 'rhr'
+-  | 'hrv'
+-  | 'sleepHours'
+-  | 'sleepConsistency'
+-  | 'steps'
+-  | 'moderate'
+-  | 'vigorous'
+-  | 'bmi';
++export type AgeFactorKey = 'vo2max' | 'rhr' | 'sleepHours' | 'activity' | 'bmi';
+ 
+ export type AgeFactor = {
+   key: AgeFactorKey;
+@@ -34,153 +22,74 @@ export type AgeFactor = {
+   value: number;
+   unit: string;
+   target: string;
+-  /** Years added (+) or removed (−) from chronological age. */
++  /** Years added (+) or removed (−) from the real age. */
+   years: number;
+   status: 'good' | 'neutral' | 'poor';
+ };
+ 
+ export type AgeResult = {
+   chronological: number;
+-  bioAge: number;
+-  offset: number;
++  /** Null until every factor is there. Fewer factors would be a different measurement. */
++  bioAge: number | null;
++  offset: number | null;
+   factors: AgeFactor[];
+ };
+ 
+-/** Each factor converts a measurement into a year offset. Tune the norms here. */
++/**
++ * Years that a difference in risk is worth, as the risk of dying doubles about every eight years in later life. At 21 that
++ * is only a common scale for weighing the factors against each other, so this is not a biological age.
++ */
++const yearsFor = (relativeRisk: number) => Math.log(relativeRisk) / (Math.LN2 / 8);
++
+ export const AGE_NORMS = {
+   vo2Expected: (age: number, sex: Sex) => (sex === 'female' ? 38 - 0.28 * (age - 25) : 45 - 0.33 * (age - 25)),
+   rhrExpected: (sex: Sex) => (sex === 'female' ? 65 : 62),
+-  hrvExpected: (age: number) => Math.max(18, 62 - 0.85 * (age - 20)),
++  /** Kodama 2009: 13% less risk for each 3.5 ml/kg/min. */
++  vo2PerUnit: yearsFor(1 / 0.87) / 3.5,
++  /** Zhang 2016: 9% more risk for each 10 beats. */
++  rhrPerBeat: yearsFor(1.09) / 10,
+   stepsTarget: 8000,
+-  moderateTarget: 150,
+-  vigorousTarget: 75,
+-  maxOffset: 10,
++  activeTarget: 150,
+ };
+ 
+-function status(years: number): AgeFactor['status'] {
+-  if (years <= -0.25) return 'good';
+-  if (years >= 0.25) return 'poor';
+-  return 'neutral';
+-}
++const known = (v: number | null): v is number => v != null && Number.isFinite(v) && v >= 0;
+ 
+-export function computeBioAge(i: AgeInputs): AgeResult {
++export function computeFitnessAge(i: AgeInputs): AgeResult {
+   const factors: AgeFactor[] = [];
+-  const add = (f: Omit<AgeFactor, 'status' | 'years'> & { years: number }) =>
+-    factors.push({ ...f, years: round(f.years, 2)!, status: status(f.years) });
++  const add = (f: Omit<AgeFactor, 'status'>) =>
++    factors.push({ ...f, years: round(f.years, 2)!, status: f.years <= -0.25 ? 'good' : f.years >= 0.25 ? 'poor' : 'neutral' });
+ 
+-  if (i.vo2max != null) {
++  if (known(i.vo2max) && i.vo2max > 0) {
+     const expected = AGE_NORMS.vo2Expected(i.age, i.sex);
+-    add({
+-      key: 'vo2max',
+-      label: 'VO₂ max',
+-      value: round(i.vo2max, 1)!,
+-      unit: 'ml/kg/min',
+-      target: `> ${Math.round(expected)}`,
+-      years: clamp(-(i.vo2max - expected) * 0.45, -5, 5),
+-    });
++    add({ key: 'vo2max', label: 'VO₂ max', value: round(i.vo2max, 1)!, unit: 'ml/kg/min', target: `> ${Math.round(expected)}`, years: clamp((expected - i.vo2max) * AGE_NORMS.vo2PerUnit, -5, 5) });
+   }
+-  if (i.rhr != null) {
++  if (known(i.rhr) && i.rhr > 0) {
+     const expected = AGE_NORMS.rhrExpected(i.sex);
+-    add({
+-      key: 'rhr',
+-      label: 'Resting heart rate',
+-      value: Math.round(i.rhr),
+-      unit: 'bpm',
+-      target: `< ${expected}`,
+-      years: clamp((i.rhr - expected) * 0.15, -2, 2),
+-    });
+-  }
+-  if (i.hrv != null) {
+-    const expected = AGE_NORMS.hrvExpected(i.age);
+-    add({
+-      key: 'hrv',
+-      label: 'Heart rate variability',
+-      value: Math.round(i.hrv),
+-      unit: 'ms',
+-      target: `> ${Math.round(expected)}`,
+-      years: clamp((-(i.hrv - expected) / expected) * 4, -2, 2),
+-    });
+-  }
+-  if (i.sleepHours != null) {
+-    const h = i.sleepHours;
+-    const years = h < 7 ? (7 - h) * 1.2 : h > 9 ? (h - 9) * 0.6 : -0.5;
+-    add({ key: 'sleepHours', label: 'Hours of sleep', value: round(h, 1)!, unit: 'h', target: '7–9', years: clamp(years, -0.5, 2) });
++    add({ key: 'rhr', label: 'Resting heart rate', value: Math.round(i.rhr), unit: 'bpm', target: `< ${expected}`, years: clamp((i.rhr - expected) * AGE_NORMS.rhrPerBeat, -1.5, 1.5) });
+   }
+-  if (i.sleepConsistency != null) {
+-    add({
+-      key: 'sleepConsistency',
+-      label: 'Sleep consistency',
+-      value: Math.round(i.sleepConsistency),
+-      unit: '%',
+-      target: '> 75',
+-      years: clamp((75 - i.sleepConsistency) / 25, -1, 1),
+-    });
++  if (known(i.sleepHours)) {
++    add({ key: 'sleepHours', label: 'Hours of sleep', value: round(i.sleepHours, 1)!, unit: 'h', target: '7–9', years: line(i.sleepHours, [[5, 2], [6, 1], [7, 0], [7.5, -0.5], [8.5, -0.5], [9.5, 0], [11, 1]]) });
+   }
+-  if (i.stepsPerDay != null) {
+-    add({
+-      key: 'steps',
+-      label: 'Daily steps',
+-      value: Math.round(i.stepsPerDay),
+-      unit: 'steps',
+-      target: `> ${AGE_NORMS.stepsTarget.toLocaleString()}`,
+-      years: clamp(((AGE_NORMS.stepsTarget - i.stepsPerDay) / 2000) * 0.5, -1.5, 1.5),
+-    });
++  if (known(i.stepsPerDay) && known(i.activeMinPerWeek)) {
++    const steps = clamp((AGE_NORMS.stepsTarget - i.stepsPerDay) / 4000, -1, 1);
++    const active = line(i.activeMinPerWeek, [[0, 1], [AGE_NORMS.activeTarget, 0], [300, -0.75], [600, -1.25]]);
++    // Moving more is a large part of what makes VO2 max go up, so it counts half here.
++    add({ key: 'activity', label: 'Steps and exercise', value: Math.round(i.stepsPerDay), unit: 'steps a day', target: `> ${AGE_NORMS.stepsTarget.toLocaleString()}`, years: 0.5 * clamp(steps + active, -2, 2) });
+   }
+-  // Health guidelines ask for 150 moderate or 75 vigorous minutes a week, or a mix. Meeting it one way is not a lack.
+-  const mixed = (i.moderateMinPerWeek ?? 0) + 2 * (i.vigorousMinPerWeek ?? 0);
+-  const lacking = clamp(1 - mixed / AGE_NORMS.moderateTarget, 0, 1);
+-  if (i.moderateMinPerWeek != null) {
+-    add({
+-      key: 'moderate',
+-      label: 'Zone 1 to 3 time',
+-      value: Math.round(i.moderateMinPerWeek),
+-      unit: 'min a week',
+-      target: `> ${AGE_NORMS.moderateTarget}`,
+-      years: clamp((AGE_NORMS.moderateTarget - i.moderateMinPerWeek) / AGE_NORMS.moderateTarget, -1.5, lacking),
+-    });
+-  }
+-  if (i.vigorousMinPerWeek != null) {
+-    add({
+-      key: 'vigorous',
+-      label: 'Zone 4 to 5 time',
+-      value: Math.round(i.vigorousMinPerWeek),
+-      unit: 'min a week',
+-      target: `> ${AGE_NORMS.vigorousTarget}`,
+-      years: clamp((AGE_NORMS.vigorousTarget - i.vigorousMinPerWeek) / AGE_NORMS.vigorousTarget, -1.5, lacking),
+-    });
+-  }
+-  if (i.bmi != null) {
+-    const distance = i.bmi < 18.5 ? 18.5 - i.bmi : i.bmi > 25 ? i.bmi - 25 : 0;
+-    add({
+-      key: 'bmi',
+-      label: 'BMI',
+-      value: round(i.bmi, 1)!,
+-      unit: '',
+-      target: '18.5–25',
+-      years: distance === 0 ? -0.3 : clamp(distance * 0.3, 0, 2),
+-    });
++  if (known(i.bmi) && i.bmi > 0) {
++    add({ key: 'bmi', label: 'BMI', value: round(i.bmi, 1)!, unit: '', target: '18.5–27', years: line(i.bmi, [[17, 1], [18.5, 0], [20, -0.3], [25, -0.3], [27, 0], [30, 0.9], [35, 2]]) });
+   }
+ 
+-  const raw = factors.reduce((sum, f) => sum + f.years, 0);
+-  const offset = round(clamp(raw, -AGE_NORMS.maxOffset, AGE_NORMS.maxOffset), 1)!;
+-  return { chronological: i.age, bioAge: round(i.age + offset, 1)!, offset, factors };
++  const cap = Math.min(10, i.age / 4);
++  const complete = factors.length === 5 && Number.isFinite(i.age) && i.age > 0;
++  const offset = complete ? round(clamp(factors.reduce((sum, f) => sum + f.years, 0), -cap, cap), 1)! : null;
++  return { chronological: i.age, bioAge: offset == null ? null : round(i.age + offset, 1)!, offset, factors };
+ }
+ 
+-/** Nights with the band before Cirrus Age is shown, and per period before a pace is. */
++/** Nights with the band before any of this is shown. */
+ export const AGE_MIN_NIGHTS = 7;
+-export const PACE_MIN_NIGHTS = 14;
+ 
+ /** Only the band, worn overnight, produces these. Phone step counts don't make a day count. */
+ export function bandNights(rows: { hrv: number | null; resp: number | null; spo2: number | null }[]): number {
+   return rows.filter((r) => r.hrv != null || r.resp != null || r.spo2 != null).length;
+ }
+-
+-/**
+- * Pace of aging: how many "biological years" pass per calendar year, judged by how the
+- * age offset moved between the prior 6 months and the last 30 days (about 0.29 years apart
+- * between window midpoints). Damped by half to keep it from swinging wildly.
+- */
+-export function paceOfAging(recentOffset: number, priorOffset: number): number {
+-  const elapsedYears = 0.29;
+-  return round(clamp(1 + ((recentOffset - priorOffset) / elapsedYears) * 0.5, -1, 3), 1)!;
+-}
+diff --git a/src/scores/compute.ts b/src/scores/compute.ts
+index 8d6f899..1a9bcc8 100644
+--- a/src/scores/compute.ts
++++ b/src/scores/compute.ts
+@@ -8,23 +8,24 @@ import {
+   latestDailyValue,
+   upsertScore,
+ } from '@/db/repo';
+-import type { DailyRow, ScoreDetails } from '@/db/types';
++import type { DailyRow, ScoreDetails, SleepRow } from '@/db/types';
+ import { addDays, ageFrom, daysBetween, parseIsoDate, today } from '@/lib/date';
+ import { mean, median, MIN_BASELINE, present } from '@/lib/stats';
+ import type { Profile } from '@/store/settings';
+ 
+-import { AGE_MIN_NIGHTS, type AgeResult, bandNights, computeBioAge, PACE_MIN_NIGHTS, paceOfAging } from './age';
+-import { napCredit, napsBetween, nightPieces, totalAsleep } from './naps';
+-import { computeRecovery } from './recovery';
+-import { sleepConsistency, sleepDebt, sleepEfficiency, sleepNeed, sleepPerformance } from './sleep';
+-import { effectiveMaxHr, estimateTrimpFromDaily, strainFromTrimp, trimpFromMinutes } from './strain';
++import { type Advice, advise } from './advice';
++import { AGE_MIN_NIGHTS, type AgeResult, bandNights, computeFitnessAge } from './age';
++import { napCredit, napsBetween, nightShares, totalAsleep } from './naps';
++import { computeRecovery, isSteady } from './recovery';
++import { sleepConsistency, sleepEfficiency, sleepNeed, sleepPerformance, sleepShortfall } from './sleep';
++import { effectiveMaxHr, googleZones, strainFromTrimp, trimpFromMinutes, unmatchedZones, zoneLoad } from './strain';
+ import { temperatureShift } from './temperature';
+ 
+ /** Goes up when the rules change, so stored scores are worked out again once. */
+-export const RULES: number = 5;
++export const RULES: number = 6;
+ 
+-/** Minimum minutes of heart-rate data in a day before we trust it over the AZM estimate. */
+-const MIN_HR_MINUTES = 60;
++/** With fewer minutes of heart rate than this and no zone minutes either, a day has no strain yet. */
++const MIN_HR_MINUTES = 30;
+ 
+ function dayBounds(date: string): [number, number] {
+   const start = parseIsoDate(date).getTime() / 1000;
+@@ -51,24 +52,21 @@ function computeStrainFor(date: string, profile: Profile) {
+   }
+   const restingHr = restingFor(date);
+   const [from, to] = dayBounds(date);
+-  const minutes = getHrMinutes(from, to);
+-  if (minutes.length >= MIN_HR_MINUTES && age < 14) {
+-    const { trimp, zoneMinutes } = trimpFromMinutes(
+-      minutes.map((m) => m.bpm),
+-      restingHr,
+-      maxHr,
+-      profile.sex,
+-    );
+-    return { strain: strainFromTrimp(trimp), details: { trimp, source: 'heart-rate' as const, zoneMinutes, maxHr } };
+-  }
++  const bpms = getHrMinutes(from, to).map((m) => m.bpm);
+   const daily = getDaily(date);
+-  // A phone's step count says nothing about the heart, so a day without the band has no strain.
+-  if (!daily || !wore(daily)) return null;
+-  const trimp = estimateTrimpFromDaily(daily);
+-  return {
+-    strain: strainFromTrimp(trimp),
+-    details: { trimp, source: 'estimated' as const, zoneMinutes: [0, 0, 0, 0, 0], maxHr },
+-  };
++  const zones = googleZones(daily);
++  const google = { restingHr: daily?.rhr ?? restingHr, age: ageFrom(profile.birthDate, parseIsoDate(date)) };
++  const ours = { restingHr, maxHr, sex: profile.sex };
++  const of = Math.round((Math.min(to, Date.now() / 1000) - from) / 60);
++  if (bpms.length && age < 14 && (zones || bpms.length >= MIN_HR_MINUTES)) {
++    const { trimp: measured, zoneMinutes } = trimpFromMinutes(bpms, restingHr, maxHr, profile.sex);
++    const trimp = measured + (zones ? zoneLoad(unmatchedZones(zones, bpms, of - bpms.length, google), google, ours) : 0);
++    return { strain: strainFromTrimp(trimp), details: { trimp, source: 'heart-rate' as const, zoneMinutes, maxHr, minutes: bpms.length, of } };
++  }
++  // Steps say nothing about the heart, so without heart rate or zone minutes there is no strain.
++  if (!zones) return null;
++  const trimp = zoneLoad(zones, google, ours);
++  return { strain: strainFromTrimp(trimp), details: { trimp, source: 'estimated' as const, zoneMinutes: [0, 0, 0, 0, 0], maxHr } };
+ }
+ 
+ /** Whether the band measured anything that day. Google leaves zone minutes out on days that had none. */
+@@ -76,12 +74,26 @@ const wore = (d: DailyRow) => d.rhr != null || d.hrv != null || (d.azm_fat ?? 0)
+ 
+ const ms = (t: string) => new Date(t).getTime();
+ 
+-/** The night that ended on `date`, including any part slept after a short wake-up. */
++/** The night that ended on `date`, including any part slept after waking up for a while. */
+ export function nightOf(date: string) {
+   const main = getMainSleep(date);
+   if (!main) return null;
+-  const pieces = nightPieces(main, getSleepRange(addDays(date, -1), addDays(date, 1), false));
+-  return { main, pieces, asleep: main.minutes_asleep == null ? null : totalAsleep(pieces), start: ms(pieces[0].start), end: ms(pieces.at(-1)!.end) };
++  const shares = nightShares(main, getSleepRange(addDays(date, -1), addDays(date, 1), false));
++  const pieces = shares.filter((p) => p.share >= 0.5).map((p) => p.s);
++  const known = main.minutes_asleep != null;
++  const rest = (list: typeof shares) => list.reduce((sum, p) => sum + (1 - p.share) * (p.s.minutes_asleep ?? 0), 0);
++  return {
++    main,
++    pieces,
++    /** Minutes really slept. */
++    asleep: known ? totalAsleep(pieces) : null,
++    /** Minutes that count as this night. What is left over counts as a nap on the side it was slept. */
++    counted: known ? shares.reduce((sum, p) => sum + p.share * (p.s.minutes_asleep ?? 0), 0) : null,
++    earlier: rest(shares.filter((p) => ms(p.s.start) < ms(main.start))),
++    later: rest(shares.filter((p) => ms(p.s.start) > ms(main.start))),
++    start: ms(pieces[0].start),
++    end: ms(pieces.at(-1)!.end),
++  };
+ }
+ 
+ /** Naps taken after the night before `date` and before the night that ends on it, and what they take off that night. */
+@@ -94,38 +106,55 @@ export function napsBefore(date: string) {
+     before?.end ?? parseIsoDate(day).getTime(),
+     after?.start ?? parseIsoDate(addDays(date, 1)).getTime(),
+   );
+-  const minutes = totalAsleep(list);
+-  return { list, minutes, credit: napCredit(minutes) };
++  // A piece that is partly night has its nap part in the leftovers of that night already.
++  const shared = (night: typeof before, s: SleepRow) => night != null && nightShares(night.main, getSleepRange(addDays(night.main.date, -1), addDays(night.main.date, 1), false)).some((p) => p.s.id === s.id);
++  const own = totalAsleep(list.filter((s) => !shared(before, s) && !shared(after, s)));
++  return { list, minutes: totalAsleep(list), credit: napCredit(own + (before?.later ?? 0) + (after?.earlier ?? 0)) };
+ }
+ 
++/** What each date's night covered, looked up once per calculation. */
++type Covered = Map<string, number | null>;
++
+ /** A night plus what the naps before it had covered. */
+-function covered(date: string): number | null {
+-  const asleep = nightOf(date)?.asleep;
+-  return asleep == null ? null : asleep + napsBefore(date).credit;
++function covered(date: string, known: Covered): number | null {
++  let minutes = known.get(date);
++  if (minutes === undefined) {
++    const counted = nightOf(date)?.counted;
++    minutes = counted == null ? null : counted + napsBefore(date).credit;
++    known.set(date, minutes);
++  }
++  return minutes;
++}
++
++/** Nights looked back on. A shortfall has faded to nothing long before that. */
++const LOOK_BACK = 30;
++
++/** Sleep missed lately, once the night that ended on `date` is counted. Null when too many nights are unknown. */
++export function shortfallAfter(date: string, profile: Profile, known: Covered = new Map()): number | null {
++  return sleepShortfall(profile.sleepBaselineMin, Array.from({ length: LOOK_BACK }, (_, i) => covered(addDays(date, i - LOOK_BACK + 1), known)));
+ }
+ 
+-/** What tonight needs, seen from `date`: its strain and naps so far, and the sleep owed. */
++/** What tonight needs, seen from `date`: its strain and naps so far, and the sleep missed lately. */
+ export function needAfter(date: string, profile: Profile) {
+-  const debt = sleepDebtAfter(date, profile);
++  const debt = shortfallAfter(date, profile);
+   const strain = getScore(date)?.strain ?? null;
+   const naps = napsBefore(addDays(date, 1));
+-  return { need: sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: strain, debtMin: debt, napMin: naps.credit }), debt, strain, naps };
++  return { need: sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: strain, shortfallMin: debt, napMin: naps.credit }), debt, strain, naps };
+ }
+ 
+-function computeSleepFor(date: string, profile: Profile) {
++function computeSleepFor(date: string, profile: Profile, known: Covered) {
+   const night = nightOf(date);
+   const main = night?.main ?? null;
+-  const debt = sleepDebt(profile.sleepBaselineMin, [1, 2, 3].map((i) => covered(addDays(date, -i))));
++  const debt = shortfallAfter(addDays(date, -1), profile, known);
+   const prevStrain = getScore(addDays(date, -1))?.strain ?? null;
+   const napMin = napsBefore(date).credit;
+-  const need = sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: prevStrain, debtMin: debt, napMin });
+-  const asleep = night?.asleep ?? null;
++  const need = sleepNeed({ baselineMin: profile.sleepBaselineMin, dayStrain: prevStrain, shortfallMin: debt, napMin });
+   const recent = getSleepRange(addDays(date, -6), date);
+   return {
+-    performance: sleepPerformance(asleep, need),
++    performance: sleepPerformance(night?.counted ?? null, need),
+     need,
+     details: {
+-      asleep,
++      asleep: night?.asleep ?? null,
+       need,
+       debt,
+       efficiency: sleepEfficiency(main?.minutes_asleep ?? null, main?.minutes_in_period ?? null),
+@@ -145,19 +174,20 @@ function computeRecoveryFor(date: string, sleepPerf: number | null) {
+     day[own] != null && present(history.map((h) => h[own])).length >= Math.min(MIN_BASELINE, present(history.map((h) => h[google])).length) ? own : google;
+   const hrv = pick('night_hrv', 'hrv');
+   const rhr = pick('night_hr', 'rhr');
+-  return computeRecovery(
+-    { hrv: day[hrv], rhr: day[rhr], resp: day.resp, tempDev, sleepPerf },
+-    { hrv: history.map((h) => h[hrv]), rhr: history.map((h) => h[rhr]), resp: history.map((h) => h.resp) },
+-  );
++  const input = { hrv: day[hrv], rhr: day[rhr], resp: day.resp, tempDev, sleepPerf };
++  const baseline = { hrv: history.map((h) => h[hrv]), rhr: history.map((h) => h[rhr]), resp: history.map((h) => h.resp) };
++  const { score, details } = computeRecovery(input, baseline);
++  return { score, details: { ...details, steady: isSteady(input, baseline) } };
+ }
+ 
+ /** Recomputes and stores scores for each date in [from, to], oldest first so strain feeds the next night's need. */
+ export function recomputeScores(from: string, to: string, profile: Profile) {
+   const days = daysBetween(from, to);
++  const known: Covered = new Map();
+   for (let i = 0; i <= days; i++) {
+     const date = addDays(from, i);
+     const strain = computeStrainFor(date, profile);
+-    const sleep = computeSleepFor(date, profile);
++    const sleep = computeSleepFor(date, profile, known);
+     const recovery = computeRecoveryFor(date, sleep.performance);
+     const details: ScoreDetails = {
+       strain: strain?.details,
+@@ -184,58 +214,46 @@ export function parseDetails(json: string | null | undefined): ScoreDetails {
+   }
+ }
+ 
+-// ---- biological age ----
++/** How a date's numbers and what the user said about it add up. Every screen and the coach go through here. */
++export function adviceFor(date: string, feel: number | null, ill: boolean): Advice {
++  const score = getScore(date);
++  const details = parseDetails(score?.details_json);
++  const counted = nightOf(date)?.counted ?? null;
++  return advise({
++    recovery: score?.recovery ?? null,
++    slept: counted != null && score?.sleep_need ? counted / score.sleep_need : null,
++    feel,
++    ill,
++    caution: !!details.recovery?.caution,
++    steady: details.recovery?.steady,
++  });
++}
++
++// ---- fitness age ----
+ 
+-type AgeWindow = { result: AgeResult; nights: number };
++export type AgeSummary = AgeResult & { nights: number; ready: boolean };
+ 
+-function ageForWindow(end: string, days: number, profile: Profile): AgeWindow {
+-  const start = addDays(end, -(days - 1));
++/** Fitness age from the last 30 days. */
++export function getAgeSummary(profile: Profile, end = today()): AgeSummary {
++  const start = addDays(end, -29);
+   const rows = getDailyRange(start, end);
+   // Today is still filling up, so it would drag every daily total down.
+-  const fullDays = rows.filter((r) => r.date < today());
+-  const nights = getSleepRange(start, end);
+-  // Days with the band but no zone minutes count as zero. Leaving them out would flatter the weekly total.
+-  const azmDays = fullDays.filter(wore);
+-  const perWeek = (sum: number) => (azmDays.length ? (sum / azmDays.length) * 7 : null);
+-  const heightM = profile.heightCm / 100;
++  const worn = rows.filter((r) => r.date < today() && wore(r));
++  const known: Covered = new Map();
+   // Sleep per 24 hours, which is what the advice on hours of sleep is about.
+-  const sleepMinutes = present(nights.map((n) => covered(n.date)));
+-
+-  const result = computeBioAge({
++  const sleepMinutes = present(getSleepRange(start, end).map((n) => covered(n.date, known)));
++  const heightM = profile.heightCm / 100;
++  const nights = bandNights(rows);
++  const result = computeFitnessAge({
+     age: ageFrom(profile.birthDate, parseIsoDate(end)),
+     sex: profile.sex,
+     vo2max: mean(rows.map((r) => r.vo2max)),
+     rhr: mean(rows.map((r) => r.rhr)),
+-    hrv: mean(rows.map((r) => r.hrv)),
+     sleepHours: sleepMinutes.length ? mean(sleepMinutes)! / 60 : null,
+-    sleepConsistency: sleepConsistency(nights, AGE_MIN_NIGHTS),
+-    stepsPerDay: mean(fullDays.map((r) => r.steps)),
+-    moderateMinPerWeek: perWeek(azmDays.reduce((s, r) => s + (r.azm_fat ?? 0), 0)),
+-    vigorousMinPerWeek: perWeek(azmDays.reduce((s, r) => s + ((r.azm_cardio ?? 0) + (r.azm_peak ?? 0)) / 2, 0)),
++    stepsPerDay: mean(worn.map((r) => r.steps)),
++    // A day with the band but no zone minutes counts as zero. Leaving it out would flatter the weekly total.
++    activeMinPerWeek: worn.length ? (worn.reduce((sum, r) => sum + (r.azm_fat ?? 0) + (r.azm_cardio ?? 0) + (r.azm_peak ?? 0), 0) / worn.length) * 7 : null,
+     bmi: heightM > 0 && profile.weightKg > 0 ? profile.weightKg / (heightM * heightM) : null,
+   });
+-  return { result, nights: bandNights(rows) };
+-}
+-
+-export type AgeSummary = AgeResult & { pace: number | null; nights: number; ready: boolean };
+-
+-/** Cirrus Age from the last 30 days, with pace of aging against the six months before that. */
+-export function getAgeSummary(profile: Profile, end = today()): AgeSummary {
+-  const recent = ageForWindow(end, 30, profile);
+-  const prior = ageForWindow(addDays(end, -30), 180, profile);
+-  const comparable = recent.nights >= PACE_MIN_NIGHTS && prior.nights >= PACE_MIN_NIGHTS;
+-  return {
+-    ...recent.result,
+-    pace: comparable ? paceOfAging(recent.result.offset, prior.result.offset) : null,
+-    nights: recent.nights,
+-    ready: recent.nights >= AGE_MIN_NIGHTS,
+-  };
+-}
+-
+-/** Sleep debt once the night that ended on `date` is counted, i.e. what is owed that evening. */
+-export function sleepDebtAfter(date: string, profile: Profile): number {
+-  return sleepDebt(
+-    profile.sleepBaselineMin,
+-    [0, 1, 2].map((i) => covered(addDays(date, -i))),
+-  );
++  return { ...result, nights, ready: nights >= AGE_MIN_NIGHTS };
+ }
+diff --git a/src/scores/naps.ts b/src/scores/naps.ts
+index f826be2..93cbf64 100644
+--- a/src/scores/naps.ts
++++ b/src/scores/naps.ts
+@@ -1,5 +1,6 @@
+ import type { SleepRow } from '@/db/types';
+ import { minutesOfDay } from '@/lib/date';
++import { ramp } from '@/lib/stats';
+ 
+ type Bout = Pick<SleepRow, 'id' | 'start' | 'end' | 'is_main' | 'minutes_asleep'>;
+ const at = (t: string) => new Date(t).getTime();
+@@ -17,31 +18,41 @@ export function pickNight<T extends Bout>(sessions: T[]): T | null {
+   return sessions.filter(isNight).sort((a, b) => b.is_main - a.is_main || asleep(b) - asleep(a))[0] ?? null;
+ }
+ 
+-/** Waking for less than this and going back to sleep is one broken night, not a nap. */
+-const SAME_NIGHT_MS = 90 * 60_000;
++/**
++ * How much of a piece of sleep belongs to the night next to it. Back asleep within an hour it is one broken night, after
++ * three hours it is a nap, and in between it is partly both. What isn't night counts as a nap, so no minute is lost or
++ * counted twice.
++ */
++const shareOf = (gapMs: number) => 1 - ramp(gapMs / 60_000, 60, 180);
+ 
+-/** The night with every piece that belongs to it, in order. */
+-export function nightPieces<T extends Bout>(night: T, sessions: T[]): T[] {
+-  const pieces = [night];
++/** Every piece that belongs to the night at least in part, in order, with its share. */
++export function nightShares<T extends Bout>(night: T, sessions: T[]): { s: T; share: number }[] {
++  const found = [{ s: night, share: 1 }];
+   const rest = sessions.filter((s) => s.id !== night.id).sort((a, b) => at(a.start) - at(b.start));
+   for (let grew = true; grew; ) {
+     grew = false;
++    // Only what is mostly night can reach on to the next piece.
++    const core = found.filter((p) => p.share >= 0.5).map((p) => p.s);
++    const from = Math.min(...core.map((p) => at(p.start)));
++    const to = Math.max(...core.map((p) => at(p.end)));
+     for (const s of rest) {
+-      if (pieces.includes(s)) continue;
+-      const from = Math.min(...pieces.map((p) => at(p.start)));
+-      const to = Math.max(...pieces.map((p) => at(p.end)));
++      if (found.some((p) => p.s === s)) continue;
+       // Two records of the same sleep must not be counted twice.
+-      if (at(s.start) < to && at(s.end) > from) continue;
+-      const gap = at(s.start) >= to ? at(s.start) - to : from - at(s.end);
+-      if (gap <= SAME_NIGHT_MS) {
+-        pieces.push(s);
++      if (found.some((p) => at(s.start) < at(p.s.end) && at(s.end) > at(p.s.start)) || (at(s.start) < to && at(s.end) > from)) continue;
++      const share = shareOf(at(s.start) >= to ? at(s.start) - to : from - at(s.end));
++      if (share > 0) {
++        found.push({ s, share });
+         grew = true;
++        break;
+       }
+     }
+   }
+-  return pieces.sort((a, b) => at(a.start) - at(b.start));
++  return found.sort((a, b) => at(a.s.start) - at(b.s.start));
+ }
+ 
++/** The night with every piece that is mostly part of it. */
++export const nightPieces = <T extends Bout>(night: T, sessions: T[]): T[] => nightShares(night, sessions).filter((p) => p.share >= 0.5).map((p) => p.s);
++
+ /** Sessions between two nights. Either end can be open. Overlapping records count once. */
+ export function napsBetween<T extends Bout>(sessions: T[], after: number, before: number): T[] {
+   const out: T[] = [];
+@@ -53,11 +64,11 @@ export function napsBetween<T extends Bout>(sessions: T[], after: number, before
+ }
+ 
+ /**
+- * Minutes that naps take off the coming night. They count in full up to 90 minutes a day, about one sleep cycle, and by
+- * half after that: several naps relieve sleep pressure less than the same hours at night, so the night stays the core.
++ * Minutes that naps take off the coming night: half an hour in full and the next hour and a half by half. Naps relieve
++ * sleep pressure less than the same minutes at night, so the night stays the core.
+  */
+ export function napCredit(minutes: number): number {
+-  return Math.round(Math.min(minutes, 90) + Math.max(0, minutes - 90) / 2);
++  return Math.round(Math.min(minutes, 30) + Math.max(0, Math.min(minutes, 120) - 30) / 2);
+ }
+ 
+ /** A nap that ends within eight hours of bedtime can make it harder to fall asleep. Both in minutes of day. */
+diff --git a/src/scores/recovery.ts b/src/scores/recovery.ts
+index 47909c1..495a27f 100644
+--- a/src/scores/recovery.ts
++++ b/src/scores/recovery.ts
+@@ -1,5 +1,5 @@
+ import type { RecoveryDetails } from '@/db/types';
+-import { clamp, mean, present, stdDev } from '@/lib/stats';
++import { clamp, mean, median, present } from '@/lib/stats';
+ 
+ export type RecoveryInput = {
+   hrv: number | null;
+@@ -23,32 +23,45 @@ const TYPICAL = { hrv: 0.15, rhr: 2.5, resp: 0.5 };
+ /** How many nights' worth of trust the typical spread gets against the user's own. */
+ const PRIOR_NIGHTS = 5;
+ 
++const usable = (values: (number | null)[]) => present(values).filter((v) => v > 0);
++
+ /**
+- * How unusual a night is for this person. A handful of nights can look far steadier than someone really is, and then a
+- * small change reads as a crash, so their own spread is blended with a typical one until there is enough of it. The
+- * average of a few nights is uncertain too, which the last factor allows for.
++ * How unusual a night is for this person. One freak night is pulled in before it can move what counts as normal. Their
++ * own spread is blended with a typical one until there is enough of it, and never goes below the typical one, or a run of
++ * steady nights would turn a tiny change into a crash. The last factor allows for the average of a few nights being uncertain.
+  */
+ function zScore(value: number | null, history: number[], typicalSd: number, invert = false): number | null {
+   const n = history.length;
+   if (value == null || n < MIN_BASELINE_DAYS) return null;
+-  const own = stdDev(history) ?? typicalSd;
+-  const sd = Math.sqrt(((n - 1) * own ** 2 + PRIOR_NIGHTS * typicalSd ** 2) / (n - 1 + PRIOR_NIGHTS)) * Math.sqrt(1 + 1 / n);
+-  const z = (value - mean(history)!) / sd;
+-  return clamp(invert ? -z : z, -3, 3);
++  const centre = median(history)!;
++  const reach = 2.5 * Math.max(typicalSd, 1.4826 * median(history.map((v) => Math.abs(v - centre)))!);
++  const kept = history.map((v) => clamp(v, centre - reach, centre + reach));
++  const avg = mean(kept)!;
++  const own = kept.reduce((sum, v) => sum + (v - avg) ** 2, 0);
++  const sd = Math.sqrt(((own + PRIOR_NIGHTS * typicalSd ** 2) / (n - 1 + PRIOR_NIGHTS)) * (1 + 1 / n));
++  const z = (value - avg) / Math.max(typicalSd, sd);
++  return invert ? -z : z;
+ }
+ 
+ /**
+- * Recovery 0–100 from HRV (log-scaled), resting HR and breathing rate against the previous
+- * 30 days, plus sleep performance and a skin-temperature penalty. Returns null while there
+- * is too little HRV history to form a baseline.
++ * Recovery 1–99: how last night's HRV (log-scaled), heart rate, breathing and sleep compare with the previous 30 days.
++ * It describes the body's signals. What to do about them is in advice.ts.
++ * Null without enough HRV history, or with HRV alone, because one signal is too easily wrong.
+  */
+ export function computeRecovery(input: RecoveryInput, baseline: RecoveryBaseline) {
+-  const hrvHistory = present(baseline.hrv).filter((v) => v > 0).map(Math.log);
+-  const hrvZ = input.hrv != null && input.hrv > 0 ? zScore(Math.log(input.hrv), hrvHistory, TYPICAL.hrv) : null;
+-  const rhrZ = zScore(input.rhr, present(baseline.rhr), TYPICAL.rhr, true);
+-  const respZ = zScore(input.resp, present(baseline.resp), TYPICAL.resp, true);
+-  const sleepZ = input.sleepPerf != null ? clamp((input.sleepPerf - 85) / 12, -3, 1.5) : null;
++  const ok = (v: number | null) => (v != null && v > 0 ? v : null);
++  const hrv = ok(input.hrv);
++  const hrvHistory = usable(baseline.hrv).map(Math.log);
++  const respHistory = usable(baseline.resp);
++  const hrvZ = hrv == null ? null : zScore(Math.log(hrv), hrvHistory, TYPICAL.hrv);
++  const rhrZ = zScore(ok(input.rhr), usable(baseline.rhr), TYPICAL.rhr, true);
++  const respZ = zScore(ok(input.resp), respHistory, TYPICAL.resp, true);
++  const sleepZ = input.sleepPerf != null ? clamp((input.sleepPerf - 85) / 12, -3, 1.25) : 0;
+ 
++  // A warm room moves skin temperature as much as an illness does, so it only counts together with something else.
++  const strained = (rhrZ ?? 0) <= -1 || (respZ ?? 0) <= -1;
++  const caution: RecoveryDetails['caution'] =
++    input.tempDev != null && input.tempDev >= 1 && strained ? 'warm' : respZ != null && input.resp! - mean(respHistory)! >= 2 ? 'breathing' : null;
+   const details: RecoveryDetails = {
+     hrvZ,
+     rhrZ,
+@@ -56,28 +69,31 @@ export function computeRecovery(input: RecoveryInput, baseline: RecoveryBaseline
+     tempDev: input.tempDev,
+     sleepPerf: input.sleepPerf,
+     baselineDays: hrvHistory.length,
++    caution,
+   };
+-  if (hrvZ == null) return { score: null, details };
++  if (hrvZ == null || (rhrZ == null && respZ == null)) return { score: null, details };
+ 
+-  const parts: [number | null, number][] = [
+-    [hrvZ, 0.5],
+-    [rhrZ, 0.25],
+-    [respZ, 0.1],
+-    [sleepZ, 0.15],
+-  ];
+-  let weighted = 0;
+-  let totalWeight = 0;
+-  for (const [z, w] of parts) {
+-    if (z == null) continue;
+-    weighted += z * w;
+-    totalWeight += w;
+-  }
+-  let combined = weighted / totalWeight;
+-  // A warm or cold room moves skin temperature as much as an illness does, so it only counts when it is up
+-  // and the heart or the breathing is working harder too (both are inverted: below zero is worse).
+-  const strained = (rhrZ ?? 0) < -0.5 || (respZ ?? 0) < -0.5;
+-  if (strained && input.tempDev != null && input.tempDev > 0.5) combined -= Math.min(1.5, input.tempDev - 0.5);
++  // HRV far above normal can come with being overreached as well as rested, so it earns less than it can cost.
++  // A missing signal counts as an ordinary one.
++  const combined = 0.5 * clamp(hrvZ, -3, 1) + 0.25 * clamp(rhrZ ?? 0, -3, 1.5) + 0.1 * clamp(respZ ?? 0, -3, 1.5) + 0.15 * sleepZ;
+   // Logistic map: an average day (combined = 0) lands around 62%.
+   const score = 100 / (1 + Math.exp(-1.6 * (combined + 0.3)));
+   return { score: Math.round(clamp(score, 1, 99)), details };
+ }
++
++/** 0 low, 1 middling, 2 high. */
++export const recoveryLevel = (score: number) => (score >= 67 ? 2 : score >= 34 ? 1 : 0);
++
++/** Nights before a recovery score is steady enough to lean on. */
++export const STEADY_NIGHTS = 7;
++
++/** Whether today would still be in the same third if any one of the earlier nights hadn't happened. */
++export function isSteady(input: RecoveryInput, baseline: RecoveryBaseline): boolean {
++  const { score, details } = computeRecovery(input, baseline);
++  if (score == null || details.baselineDays < STEADY_NIGHTS) return false;
++  return baseline.hrv.every((_, i) => {
++    const without = (v: (number | null)[]) => v.filter((__, k) => k !== i);
++    const other = computeRecovery(input, { hrv: without(baseline.hrv), rhr: without(baseline.rhr), resp: without(baseline.resp) }).score;
++    return other != null && recoveryLevel(other) === recoveryLevel(score);
++  });
++}
+diff --git a/src/scores/sleep.ts b/src/scores/sleep.ts
+index efd91c0..dad7992 100644
+--- a/src/scores/sleep.ts
++++ b/src/scores/sleep.ts
+@@ -2,26 +2,37 @@ import type { SleepStage } from '@/db/types';
+ import { minutesOfDay } from '@/lib/date';
+ import { circularMinuteStdDev, clamp } from '@/lib/stats';
+ 
+-/** Weights for sleep shortfall over the previous nights, most recent first. */
+-const DEBT_WEIGHTS = [0.6, 0.3, 0.1];
++/** What is left of a shortfall after another night. Lost sleep adds up over days and fades over about a week. */
++const CARRY = 0.85;
++const MAX_SHORTFALL = 300;
++/** After more unknown nights than this in a row, nobody knows what is still owed. */
++const MAX_UNKNOWN = 3;
+ 
+ /**
+- * Weighted shortfall vs baseline over the last three nights, capped at 2 hours. Each figure is the night plus whatever
+- * the naps before it had already covered, so sleeping less after a nap is not called a debt.
++ * Sleep missed lately, in minutes. Nights come oldest first, each with what the naps before it had already covered.
++ * An unknown night neither pays anything back nor adds anything, and a long gap starts the count again.
+  */
+-export function sleepDebt(baselineMin: number, previousAsleep: (number | null)[]): number {
+-  let debt = 0;
+-  DEBT_WEIGHTS.forEach((w, i) => {
+-    const asleep = previousAsleep[i];
+-    if (asleep != null) debt += Math.max(0, baselineMin - asleep) * w;
+-  });
+-  return Math.round(Math.min(120, debt));
++export function sleepShortfall(baselineMin: number, nights: (number | null)[]): number | null {
++  let owed: number | null = null;
++  let unknown = 0;
++  for (const asleep of nights) {
++    if (asleep == null) {
++      if (++unknown > MAX_UNKNOWN) owed = null;
++      continue;
++    }
++    unknown = 0;
++    owed = clamp(CARRY * (owed ?? 0) + baselineMin - asleep, 0, MAX_SHORTFALL);
++  }
++  return owed == null ? null : Math.round(owed);
+ }
+ 
+-/** Tonight's need: baseline, plus extra after hard days, plus a third of the debt, minus naps. */
+-export function sleepNeed(opts: { baselineMin: number; dayStrain: number | null; debtMin: number; napMin?: number }) {
++/** How much of a shortfall is worth making up in one night: a fifth, and never more than an hour. */
++export const payBack = (shortfallMin: number | null) => Math.min(60, 0.2 * (shortfallMin ?? 0));
++
++/** Tonight's need: baseline, plus extra after hard days, plus part of the shortfall, minus naps. */
++export function sleepNeed(opts: { baselineMin: number; dayStrain: number | null; shortfallMin: number | null; napMin?: number }) {
+   const strainAdj = opts.dayStrain != null && opts.dayStrain > 8 ? (opts.dayStrain - 8) * 3 : 0;
+-  const need = opts.baselineMin + strainAdj + opts.debtMin / 3 - (opts.napMin ?? 0);
++  const need = opts.baselineMin + strainAdj + payBack(opts.shortfallMin) - (opts.napMin ?? 0);
+   return Math.round(clamp(need, 300, 660));
+ }
+ 
+diff --git a/src/scores/strain.ts b/src/scores/strain.ts
+index 39dc7f7..a4132ca 100644
+--- a/src/scores/strain.ts
++++ b/src/scores/strain.ts
+@@ -1,4 +1,5 @@
+ import { ageFrom } from '@/lib/date';
++import { clamp, ramp } from '@/lib/stats';
+ import type { Profile, Sex } from '@/store/settings';
+ 
+ /** Tanaka-style estimate: 208 − 0.7 × age. */
+@@ -22,40 +23,69 @@ export function strainFromTrimp(trimp: number): number {
+   return Math.round(21 * (1 - Math.exp(-Math.max(0, trimp) / STRAIN_K)) * 10) / 10;
+ }
+ 
++const COEFFICIENTS: Record<Sex, [number, number]> = { male: [0.64, 1.92], female: [0.86, 1.67] };
++
+ /**
+- * Banister TRIMP over one-minute heart-rate samples. Minutes below 50% of max HR are
+- * ignored so a resting day doesn't accumulate strain from baseline heart rate.
++ * Banister's load for one minute at a share of the heart-rate reserve. It fades in between 20 and 40% of the reserve, so
++ * sitting with a coffee adds next to nothing and no single beat makes the difference.
+  */
++function loadAt(reserve: number, sex: Sex): number {
++  const [a, b] = COEFFICIENTS[sex];
++  return ramp(reserve, 0.2, 0.4) * reserve * a * Math.exp(b * reserve);
++}
++
++const reserveOf = (bpm: number, restingHr: number, maxHr: number) => clamp((bpm - restingHr) / Math.max(1, maxHr - restingHr), 0, 1);
++
++/** Banister TRIMP over one-minute heart-rate samples, and the minutes in each zone. */
+ export function trimpFromMinutes(bpms: number[], restingHr: number, maxHr: number, sex: Sex) {
+-  const [a, b] = sex === 'female' ? [0.86, 1.67] : [0.64, 1.92];
+   const zoneMinutes = [0, 0, 0, 0, 0];
+   let trimp = 0;
+-  const reserve = Math.max(1, maxHr - restingHr);
+   for (const bpm of bpms) {
+-    const pct = bpm / maxHr;
+-    if (pct < ZONE_BOUNDS[0]) continue;
+-    let zone = 0;
+-    while (zone < 4 && pct >= ZONE_BOUNDS[zone + 1]) zone++;
+-    zoneMinutes[zone]++;
+-    const hrr = Math.min(1, Math.max(0, (bpm - restingHr) / reserve));
+-    trimp += hrr * a * Math.exp(b * hrr);
++    trimp += loadAt(reserveOf(bpm, restingHr, maxHr), sex);
++    const zone = ZONE_BOUNDS.filter((z) => bpm / maxHr >= z).length - 1;
++    if (zone >= 0) zoneMinutes[zone]++;
+   }
+   return { trimp, zoneMinutes };
+ }
+ 
++/** Minutes in Google's moderate, vigorous and peak zones. */
++export type GoogleZones = [number, number, number];
++
++/** Google gives two credits for a vigorous or peak minute. Null when it sent nothing, which is not the same as zero. */
++export function googleZones(d: { azm_fat: number | null; azm_cardio: number | null; azm_peak: number | null } | null): GoogleZones | null {
++  if (!d || (d.azm_fat == null && d.azm_cardio == null && d.azm_peak == null)) return null;
++  return [d.azm_fat ?? 0, (d.azm_cardio ?? 0) / 2, (d.azm_peak ?? 0) / 2];
++}
++
++/** Where Google's zones start, as a share of the reserve. */
++const GOOGLE_BOUNDS = [0.4, 0.6, 0.85];
++
++/** What Google goes by: 220 minus age, and that day's own resting heart rate. */
++export type GoogleBasis = { restingHr: number; age: number };
++
+ /**
+- * Fallback when minute-level heart rate isn't available (older than 14 days).
+- * Active Zone Minutes count 1 per fat-burn minute and 2 per cardio/peak minute.
++ * The least load those minutes can have been: each one counts at the heart rate where Google's zone starts, measured on
++ * our own scale. The two differ in both resting and maximum heart rate, so the zone's share can't be used as it is.
+  */
+-export function estimateTrimpFromDaily(d: {
+-  steps: number | null;
+-  azm_fat: number | null;
+-  azm_cardio: number | null;
+-  azm_peak: number | null;
+-}): number {
+-  const fat = d.azm_fat ?? 0;
+-  const cardio = (d.azm_cardio ?? 0) / 2;
+-  const peak = (d.azm_peak ?? 0) / 2;
+-  const walking = ((d.steps ?? 0) / 100) * 0.2;
+-  return fat * 0.6 + cardio * 1.5 + peak * 2.8 + walking;
++export function zoneLoad(zones: GoogleZones, google: GoogleBasis, ours: { restingHr: number; maxHr: number; sex: Sex }): number {
++  return zones.reduce((sum, minutes, i) => {
++    const bpm = google.restingHr + GOOGLE_BOUNDS[i] * (220 - google.age - google.restingHr);
++    return sum + minutes * loadAt(reserveOf(bpm, ours.restingHr, ours.maxHr), ours.sex);
++  }, 0);
++}
++
++/**
++ * Zone minutes the day's heart rate can't account for. The comparison uses Google's own zone limits. They can't be more than the minutes that are missing, and a
++ * day that is all but complete is left as it was measured.
++ */
++export function unmatchedZones(zones: GoogleZones, bpms: number[], missing: number, google: GoogleBasis): GoogleZones {
++  const seen = [0, 0, 0];
++  for (const bpm of bpms) {
++    const zone = GOOGLE_BOUNDS.filter((z) => reserveOf(bpm, google.restingHr, 220 - google.age) >= z).length - 1;
++    if (zone >= 0) seen[zone]++;
++  }
++  const left = zones.map((m, i) => Math.max(0, m - seen[i]));
++  const total = left.reduce((a, b) => a + b, 0);
++  const share = total > 0 ? Math.min(1, Math.max(0, missing) / total) * ramp(missing, 60, 180) : 0;
++  return left.map((m) => m * share) as GoogleZones;
+ }
+diff --git a/src/sync/syncEngine.ts b/src/sync/syncEngine.ts
+index 3f8701f..be3ed5b 100644
+--- a/src/sync/syncEngine.ts
++++ b/src/sync/syncEngine.ts
+@@ -12,6 +12,7 @@ import {
+   WEARABLES,
+ } from '@/api/googleHealth';
+ import {
++  getDailyRange,
+   getHrMinutes,
+   getMainSleep,
+   insertHrMinutes,
+@@ -52,8 +53,15 @@ const num = (v: string | number | undefined | null): number | null => {
+ 
+ // ---- per-type mappers ----
+ 
++/**
++ * Google Fit on the phone works out a resting heart rate of its own, and Google hands over both. Only the band measures
++ * all night, so nothing else may stand in for it.
++ */
++export const fromBand = (p: DataPoint) => !p.dataSource?.platform || p.dataSource.platform === 'FITBIT';
++
+ type DailySpec = {
+   dataType: string;
++  fields: DailyField[];
+   filterField: string;
+   map: (p: DataPoint) => { date: string | null; fields: Partial<Record<DailyField, number | string | null>> } | undefined;
+ };
+@@ -61,6 +69,7 @@ type DailySpec = {
+ const DAILY_SPECS: DailySpec[] = [
+   {
+     dataType: 'daily-resting-heart-rate',
++    fields: ['rhr'],
+     filterField: 'daily_resting_heart_rate.date',
+     map: (p) =>
+       p.dailyRestingHeartRate && {
+@@ -70,6 +79,7 @@ const DAILY_SPECS: DailySpec[] = [
+   },
+   {
+     dataType: 'daily-heart-rate-variability',
++    fields: ['hrv', 'hrv_deep'],
+     filterField: 'daily_heart_rate_variability.date',
+     map: (p) =>
+       p.dailyHeartRateVariability && {
+@@ -82,6 +92,7 @@ const DAILY_SPECS: DailySpec[] = [
+   },
+   {
+     dataType: 'daily-oxygen-saturation',
++    fields: ['spo2', 'spo2_low'],
+     filterField: 'daily_oxygen_saturation.date',
+     map: (p) =>
+       p.dailyOxygenSaturation && {
+@@ -94,6 +105,7 @@ const DAILY_SPECS: DailySpec[] = [
+   },
+   {
+     dataType: 'daily-respiratory-rate',
++    fields: ['resp'],
+     filterField: 'daily_respiratory_rate.date',
+     map: (p) =>
+       p.dailyRespiratoryRate && {
+@@ -103,6 +115,7 @@ const DAILY_SPECS: DailySpec[] = [
+   },
+   {
+     dataType: 'daily-sleep-temperature-derivations',
++    fields: ['temp_nightly', 'temp_baseline'],
+     filterField: 'daily_sleep_temperature_derivations.date',
+     map: (p) =>
+       p.dailySleepTemperatureDerivations && {
+@@ -115,6 +128,7 @@ const DAILY_SPECS: DailySpec[] = [
+   },
+   {
+     dataType: 'daily-vo2-max',
++    fields: ['vo2max', 'cardio_fitness'],
+     filterField: 'daily_vo2_max.date',
+     map: (p) =>
+       p.dailyVo2Max && {
+@@ -129,11 +143,10 @@ async function syncDailyMetrics(start: string, endExcl: string, errors: string[]
+     DAILY_SPECS.map(async (spec) => {
+       try {
+         const filter = `${spec.filterField} >= "${start}" AND ${spec.filterField} < "${endExcl}"`;
+-        const points = await listDataPoints(spec.dataType, filter);
+-        for (const p of points) {
+-          const mapped = spec.map(p);
+-          if (mapped?.date) upsertDaily(mapped.date, mapped.fields);
+-        }
++        const mapped = (await listDataPoints(spec.dataType, filter)).filter(fromBand).map(spec.map).filter((m) => m?.date);
++        // Everything was read, so whatever an older version stored from another app goes.
++        for (const { date } of getDailyRange(start, addDays(endExcl, -1))) upsertDaily(date, Object.fromEntries(spec.fields.map((f) => [f, null])));
++        for (const m of mapped) upsertDaily(m!.date!, m!.fields);
+       } catch (e) {
+         if (e instanceof AuthRequiredError) throw e;
+         errors.push(`${spec.dataType}: ${(e as Error).message}`);
+@@ -395,8 +408,11 @@ export function syncAll(opts: { full?: boolean } = {}): Promise<SyncResult> {
+   });
+ }
+ 
+-async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
++async function doSync(opts: { full?: boolean }): Promise<SyncResult> {
+   const to = today();
++  // New rules can also mean reading the data differently, so everything is fetched again once.
++  const changed = kvGet<number>('scores:rules', 1) !== RULES;
++  const full = opts.full || changed;
+   const last = kvGet<string | null>('sync:lastDate', null);
+   let from = full || !last ? addDays(to, -(BACKFILL_DAYS - 1)) : addDays(last, -OVERLAP_DAYS);
+   if (daysBetween(from, to) > BACKFILL_DAYS) from = addDays(to, -(BACKFILL_DAYS - 1));
+@@ -412,14 +428,13 @@ async function doSync({ full }: { full?: boolean }): Promise<SyncResult> {
+     syncDevice(errors),
+   ]);
+ 
+-  const changed = kvGet<number>('scores:rules', 1) !== RULES;
+-  const redo = changed ? addDays(to, -(BACKFILL_DAYS - 1)) : from;
+-  await syncNights(redo, to, errors);
++  await syncNights(from, to, errors);
+ 
+   const profile = loadProfile();
+   if (profile) {
+-    recomputeScores(redo, to, profile);
+-    kvSet('scores:rules', RULES);
++    recomputeScores(from, to, profile);
++    // Without the heart rates the next sync fetches everything again.
++    if (!errors.some((e) => /^(daily-resting-)?heart-rate:/.test(e))) kvSet('scores:rules', RULES);
+   }
+ 
+   const result: SyncResult = { from, to, errors, at: Date.now() };
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index db33c58..865f816 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
+ 
+ import { ensureMorningBrief } from '@/ai/brief';
+ import { AuthRequiredError, isSignedIn, signOut } from '@/api/auth';
+-import { eraseSaved, openSaved, openTemporary, saveCheckIn } from '@/db/repo';
++import { eraseSaved, openSaved, openTemporary } from '@/db/repo';
++import { answerMorning } from '@/lib/morning';
+ import { addDays, friendlyDate, relativeTime, today } from '@/lib/date';
+ import { MIN_BASELINE } from '@/lib/stats';
+ import { loadProfile, useAppStore } from '@/store/settings';
+@@ -161,7 +162,7 @@ export function App() {
+           </header>
+           <main>
+             <h1>A few things about you.</h1>
+-            <p>They set your heart-rate zones, sleep need and Cirrus Age.{!PHONE && ' Use the same numbers as on your phone and both will show the same scores.'}</p>
++            <p>They set your heart-rate zones, sleep need and fitness age.{!PHONE && ' Use the same numbers as on your phone and both will show the same scores.'}</p>
+             <div className="paper">
+               <ProfileForm
+                 initial={null}
+@@ -394,7 +395,10 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+   const met = useRef(new Set<string>()).current;
+   met.add(tab);
+   const scored = d.score?.recovery != null;
+-  const asked = !isToday || !scored || d.checkIn != null;
++  const asked = !isToday || !d.sleep || d.checkIn != null || d.skipped;
++  const [again, setAgain] = useState(false);
++  /** In the morning the sleep score waits for the answer as well. */
++  const sleepScore = !asked && hour < 15 && !d.ill ? null : (d.score?.sleep_perf ?? null);
+   const recovery = asked ? (d.score?.recovery ?? null) : null;
+   const peak = Math.max(0, ...line.moments.map((m) => m.bpm ?? 0));
+   const words = story(d, hour, asked);
+@@ -458,7 +462,12 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+             <div className="hero-words">
+               <h1>{words.title}</h1>
+               <p>{words.detail}</p>
+-              {scored && !asked && <Feel onRate={(n) => (saveCheckIn(date, n), bump())} />}
++              {isToday && (!asked || again) && <Feel onRate={(n, ill = false) => (answerMorning(date, n, ill), setAgain(false), bump())} />}
++              {isToday && (d.checkIn != null || d.skipped) && !again && (
++                <p className="said">
++                  {d.ill ? 'You said you’re ill.' : d.checkIn ? `You rated yourself ${d.checkIn.feel} of 5.` : 'You skipped the rating.'} <button onClick={() => setAgain(true)}>{d.checkIn ? 'Change' : 'Rate now'}</button>
++                </p>
++              )}
+               <p className="status">
+                 {sample ? (
+                   <>
+@@ -475,7 +484,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+               </p>
+             </div>
+             <div className="gauge">
+-              <Mark learning={learning} values={[(recovery ?? 0) / 100, (d.score?.sleep_perf ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
++              <Mark learning={learning} values={[(recovery ?? 0) / 100, (sleepScore ?? 0) / 100, (d.score?.strain ?? 0) / 21]} />
+               <p className="pulse">{isToday && line.latest ? <><b>{Math.round(line.latest.bpm)}</b>bpm{now - line.latest.ts * 1000 < 120_000 ? ' now' : `, ${relativeTime(line.latest.ts * 1000)}`}</> : peak ? <><b>{Math.round(peak)}</b>bpm peak</> : null}</p>
+               <dl>
+                 <div className="g-recovery">
+@@ -484,7 +493,7 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+                 </div>
+                 <div className="g-sleep">
+                   <dt>Sleep</dt>
+-                  <dd className={d.score?.sleep_perf == null ? 'text' : ''}>{d.score?.sleep_perf != null ? <>{d.score.sleep_perf}<small>%</small></> : 'Not yet'}</dd>
++                  <dd className={sleepScore == null ? 'text' : ''}>{sleepScore != null ? <>{sleepScore}<small>%</small></> : d.score?.sleep_perf != null ? 'Rate first' : 'Not yet'}</dd>
+                 </div>
+                 <div className="g-strain">
+                   <dt>Strain</dt>
+@@ -526,18 +535,23 @@ function Home({ now, hour, sample, look, onLook, onSignedOut, onLeave }: { now:
+ }
+ 
+ /** Asked before the score is shown, so the number can't sway the answer. */
+-function Feel({ onRate }: { onRate: (n: number) => void }) {
++function Feel({ onRate }: { onRate: (n: number | null, ill?: boolean) => void }) {
+   return (
+-    <div className="feel" role="group" aria-label="How recovered do you feel, from 1 wrecked to 5 great? Your score shows after you answer.">
++    <div className="feel" role="group" aria-label="How recovered do you feel, from 1 exhausted to 5 excellent?">
+       <b>How recovered do you feel?</b>
+       <div>
+         {[1, 2, 3, 4, 5].map((n) => (
+-          <button key={n} onClick={() => onRate(n)} aria-label={`${n} of 5${n === 1 ? ', wrecked' : n === 5 ? ', great' : ''}`}>
++          <button key={n} onClick={() => onRate(n, false)} aria-label={`${n} of 5${['', ', exhausted', ', below normal', ', normal', ', good', ', excellent'][n]}`}>
+             {n}
+           </button>
+         ))}
++        <button className="pill soft" onClick={() => onRate(1, true)}>
++          I’m ill
++        </button>
+       </div>
+-      <small>1 is wrecked, 5 is great. Your recovery score shows once you’ve answered.</small>
++      <small>
++        1 is exhausted, 3 is normal, 5 is excellent. <button className="skip" onClick={() => onRate(null)}>Skip today</button>
++      </small>
+     </div>
+   );
+ }
+diff --git a/web/src/Ask.tsx b/web/src/Ask.tsx
+index 2767196..916382a 100644
+--- a/web/src/Ask.tsx
++++ b/web/src/Ask.tsx
+@@ -19,7 +19,7 @@ const DOING: Record<string, string> = {
+   get_sleep: 'Looking at your sleep',
+   get_workouts: 'Looking at your workouts',
+   get_heart_rate_day: 'Reading your heart rate',
+-  get_bio_age: 'Working out Cirrus Age',
++  get_bio_age: 'Working out fitness age',
+   get_alerts_and_device: 'Checking the band',
+ };
+ 
+diff --git a/web/src/Body.tsx b/web/src/Body.tsx
+index b128402..c4cc60f 100644
+--- a/web/src/Body.tsx
++++ b/web/src/Body.tsx
+@@ -93,9 +93,9 @@ function Age({ profile }: { profile: Profile }) {
+   if (!age.ready) {
+     return (
+       <div className="age">
+-        <h3>Cirrus Age</h3>
++        <h3>Fitness age</h3>
+         <p className="lead">
+-          {left === 1 ? 'One more night' : `${left} more nights`} with the band and this turns into a number. Worn every night, that’s {friendlyDate(addDays(today(), left))}.
++          {left === 1 ? 'One more night' : `${left} more nights`} with the band and this fills in. Worn every night, that’s {friendlyDate(addDays(today(), left))}.
+         </p>
+         <div className="age-nights" role="img" aria-label={`${age.nights} of ${AGE_MIN_NIGHTS} nights`}>
+           {Array.from({ length: AGE_MIN_NIGHTS }, (_, i) => (
+@@ -110,13 +110,16 @@ function Age({ profile }: { profile: Profile }) {
+   return (
+     <div className="age ready">
+       <div>
+-        <h3>Cirrus Age</h3>
+-        <p className="figure">{age.bioAge.toFixed(1)}</p>
+-        <p className="lead">
+-          {age.offset === 0 ? `The same as your age of ${age.chronological}.` : `${Math.abs(age.offset).toFixed(1)} years ${age.offset < 0 ? 'younger' : 'older'} than your age of ${age.chronological}.`}
+-          {age.pace != null && ` You’re ageing at ${age.pace.toFixed(1)} times the calendar.`}
+-        </p>
+-        <p className="fine">A fitness estimate from population averages, not a medical measurement.</p>
++        <h3>Fitness age</h3>
++        {age.bioAge != null && age.offset != null ? (
++          <>
++            <p className="figure">{age.bioAge.toFixed(1)}</p>
++            <p className="lead">{age.offset === 0 ? `The same as your age of ${age.chronological}.` : `${Math.abs(age.offset).toFixed(1)} years ${age.offset < 0 ? 'younger' : 'older'} than your age of ${age.chronological}.`}</p>
++          </>
++        ) : (
++          <p className="lead">{age.factors.some((f) => f.key === 'vo2max') ? 'Something is missing, so there is no number yet.' : 'Google hasn’t worked out your VO₂ max yet, and there is no number without it.'} The parts so far are here.</p>
++        )}
++        <p className="fine">Experimental. Useful for seeing which way you’re heading. It doesn’t measure how old your body is.</p>
+       </div>
+       <ul className="factors">
+         {sorted.map((f) => (
+diff --git a/web/src/Sleep.tsx b/web/src/Sleep.tsx
+index f05a460..c155141 100644
+--- a/web/src/Sleep.tsx
++++ b/web/src/Sleep.tsx
+@@ -30,7 +30,8 @@ export function SleepSection({ d, onPlan }: { d: Day; onPlan?: () => void }) {
+       </section>
+     );
+   }
+-  const short = (score?.sleep_need ?? 0) - (d.asleep ?? 0);
++  // A piece slept after a long break only counts in part, so this goes by what counts.
++  const short = Math.round((score?.sleep_need ?? 0) * (1 - (d.share ?? 1)));
+   const later = d.pieces.filter((p) => p.id !== sleep.id);
+   const { naps } = d;
+   const hour = new Date().getHours();
+diff --git a/web/src/Strain.tsx b/web/src/Strain.tsx
+index d5ed464..6d67dd4 100644
+--- a/web/src/Strain.tsx
++++ b/web/src/Strain.tsx
+@@ -28,6 +28,8 @@ export function StrainSection({ d, live }: { d: Day; live: boolean }) {
+         <p className="lead">
+           {strain == null ? 'Nothing recorded for this day.' : live ? describe(strain) : describe(strain).replace(' so far', '')}
+           {info && total > 0 && ` Your heart spent ${formatDuration(total)} above half of its maximum.`}
++          {info?.minutes != null && info.of != null && info.of - info.minutes > 180 && ` Heart rate is missing for ${formatDuration(info.of - info.minutes)}, so the real number may be higher.`}
++          {info?.source === 'estimated' && ' Worked out from Google’s zone minutes, because there is no heart rate for this day.'}
+         </p>
+         <Fortnight d={d} />
+       </div>
+diff --git a/web/src/data.ts b/web/src/data.ts
+index 4b9d540..5b0da30 100644
+--- a/web/src/data.ts
++++ b/web/src/data.ts
+@@ -4,6 +4,7 @@ import { getCheckIn, getDaily, getDailyRange, getHrMinutes, getNotes, getScore,
+ import type { HrMinute, SleepRow, SleepStage, SleepStageType, WorkoutRow } from '@/db/types';
+ import { addDays, minutesOfDay, parseIsoDate, today } from '@/lib/date';
+ import { baselineOf, mean } from '@/lib/stats';
++import { isIll, isSkipped, verdict } from '@/lib/morning';
+ import { getAgeSummary, needAfter, nightOf, parseDetails, restingFor } from '@/scores/compute';
+ import { isLateNap } from '@/scores/naps';
+ import { fallAsleepMinutes } from '@/scores/sleep';
+@@ -118,6 +119,11 @@ export function readDay(date: string, profile: Profile) {
+     usualSteps: baselineOf(history.map((h) => h.steps)),
+     workouts: workoutsOn(date, date, profile),
+     checkIn: getCheckIn(date),
++    ill: isIll(date),
++    skipped: isSkipped(date),
++    advice: verdict(date),
++    /** Share of the needed sleep, not rounded. */
++    share: night?.counted != null && score?.sleep_need ? night.counted / score.sleep_need : null,
+     strains: getScoresRange(addDays(date, -13), date),
+     /** The last 24 hours can reach into the day before. */
+     around: workoutsOn(addDays(date, -1), date, profile),
+diff --git a/web/src/metrics.ts b/web/src/metrics.ts
+index 8bc70c9..cd4d72e 100644
+--- a/web/src/metrics.ts
++++ b/web/src/metrics.ts
+@@ -27,8 +27,8 @@ export const METRICS: Record<MetricKey, Metric> = {
+   sleephr: { name: 'Sleeping heart rate', unit: 'bpm', digits: 0, noise: 3, good: 'down', tone: 'recovery', about: 'Balanced across sleep stages, so a night with more REM isn’t marked down. Recovery uses this one, because it reacts to last night.', value: (d) => d?.night_hr },
+   resp: { name: 'Breathing rate', unit: '/min', digits: 1, noise: 1, good: 'down', tone: 'sleep', about: 'Breaths a minute while you sleep. It barely moves from night to night, so a rise is worth noticing.', value: (d) => d?.resp },
+   spo2: { name: 'Blood oxygen', unit: '%', digits: 1, noise: 1, good: 'up', tone: 'sleep', about: 'Average overnight oxygen level. 95 to 100% is typical.', value: (d) => d?.spo2 },
+-  temp: { name: 'Skin temperature', unit: '°C', digits: 1, noise: 0.5, good: null, tone: 'strain', about: 'How far a night was from your last seven. The room moves it too, so it only lowers recovery when your heart or breathing rate is up as well.', value: (_, s) => parseDetails(s?.details_json).recovery?.tempDev },
+-  vo2max: { name: 'VO₂ max', unit: '', digits: 1, noise: 1, good: 'up', tone: 'recovery', about: 'An estimate of how much oxygen you can use at full effort. The strongest single factor in Cirrus Age.', value: (d) => d?.vo2max },
++  temp: { name: 'Skin temperature', unit: '°C', digits: 1, noise: 0.5, good: null, tone: 'strain', about: 'How far a night was from your last seven. The room moves it too, so it never changes recovery. You get a caution when your heart or breathing is up as well.', value: (_, s) => parseDetails(s?.details_json).recovery?.tempDev },
++  vo2max: { name: 'VO₂ max', unit: '', digits: 1, noise: 1, good: 'up', tone: 'recovery', about: 'An estimate of how much oxygen you can use at full effort. The strongest single factor in fitness age.', value: (d) => d?.vo2max },
+   steps: { name: 'Steps', unit: '', digits: 0, noise: 1000, good: 'up', tone: 'strain', about: 'Steps each day, from your phone and the band.', value: (d) => d?.steps },
+   calories: { name: 'Calories', unit: 'kcal', digits: 0, noise: 200, good: null, tone: 'strain', about: 'Everything you burned, including what your body uses at rest.', value: (d) => d?.calories },
+ };
+diff --git a/web/src/phone/Tonight.tsx b/web/src/phone/Tonight.tsx
+index 61df5e0..59a7868 100644
+--- a/web/src/phone/Tonight.tsx
++++ b/web/src/phone/Tonight.tsx
+@@ -2,6 +2,7 @@ import { useState } from 'react';
+ 
+ import { type Alarm, loadAlarms, loadBedtimeReminder, nextWakeMinutes, suggestedBedtime, tonightSleepNeed } from '@/alarm/plan';
+ import { formatClock, formatDuration } from '@/lib/date';
++import { payBack } from '@/scores/sleep';
+ import type { Profile } from '@/store/settings';
+ 
+ import { Panel } from '~/Panel';
+@@ -25,7 +26,7 @@ export function Tonight({ profile, onClose }: { profile: Profile; onClose: () =>
+   const plan = tonightSleepNeed(profile);
+   const wake = nextWakeMinutes(alarms);
+   const bed = suggestedBedtime(wake, plan.need);
+-  const why = [plan.debt > 0 && `${formatDuration(Math.round(plan.debt / 3))} pays back lost sleep`, (plan.strain ?? 0) > 8 && `today’s strain of ${plan.strain!.toFixed(1)} adds some`, plan.naps.credit > 0 && `${plan.naps.list.length > 1 ? 'naps take' : 'your nap takes'} ${formatDuration(plan.naps.credit)} off`].filter(Boolean).join(', and ');
++  const why = [payBack(plan.debt) >= 5 && `${formatDuration(Math.round(payBack(plan.debt)))} makes up for short nights`, (plan.strain ?? 0) > 8 && `today’s strain of ${plan.strain!.toFixed(1)} adds some`, plan.naps.credit > 0 && `${plan.naps.list.length > 1 ? 'naps take' : 'your nap takes'} ${formatDuration(plan.naps.credit)} off`].filter(Boolean).join(', and ');
+ 
+   const save = async (a: Alarm) => {
+     const done = await call('saveAlarm', a);
+diff --git a/web/src/story.ts b/web/src/story.ts
+index ee4a6cd..e768dcc 100644
+--- a/web/src/story.ts
++++ b/web/src/story.ts
+@@ -1,13 +1,14 @@
+ import { formatDuration, parseIsoDate, today } from '@/lib/date';
++import { ENOUGH_SLEEP, SHORT_NIGHT } from '@/scores/advice';
++import { payBack } from '@/scores/sleep';
+ 
+ import type { Day } from './data';
+ 
+ /** The headline: what the numbers add up to, in a sentence or two. Rules, not AI, so it is never wrong about the data. */
+-export function story(d: Day, hour: number, ratedOrPast: boolean): { title: string; detail: string } {
++export function story(d: Day, hour: number, rated: boolean): { title: string; detail: string } {
+   const { score, sleep } = d;
+-  const perf = score?.sleep_perf ?? null;
+   const strain = score?.strain ?? null;
+-  const recovery = ratedOrPast ? (score?.recovery ?? null) : null;
++  const recovery = rated ? (score?.recovery ?? null) : null;
+   const nap = d.naps.minutes ? `, plus ${d.naps.list.length > 1 ? `${d.naps.list.length} naps of ${formatDuration(d.naps.minutes)} in all` : `a ${formatDuration(d.naps.minutes)} nap`}` : '';
+   const slept = sleep ? `${formatDuration(d.asleep)} asleep of the ${formatDuration(score?.sleep_need)} you needed${nap}` : null;
+ 
+@@ -18,14 +19,34 @@ export function story(d: Day, hour: number, ratedOrPast: boolean): { title: stri
+     return { title: `${weekday} was a ${effort} day.`, detail: [slept, recovery != null ? `${recovery}% recovered that morning` : null].filter(Boolean).join(', ') + '.' };
+   }
+   if (!sleep) return { title: 'Waiting for last night.', detail: 'Open Google Health on your phone so the band can send it over. This page picks it up by itself.' };
++  if (d.ill) return { title: 'Rest today.', detail: 'You said you’re ill. Training can wait until you feel better.' };
++  if (!rated && hour < 15) return { title: 'Rate yourself first.', detail: 'Answer before you look, so the numbers can’t sway you.' };
+   if (strain != null && strain >= 14) return { title: 'That was a big day. Get to bed early.', detail: `Strain is at ${strain.toFixed(1)} of 21. ${slept}.` };
+-  if (hour >= 20) return { title: d.debt >= 30 ? 'You owe yourself some sleep.' : 'Nothing left to do but sleep.', detail: `You need ${formatDuration(d.tonight)} tonight${d.debt >= 10 ? `, including time for ${formatDuration(d.debt)} of sleep debt` : ''}.` };
+-  if (recovery != null) {
+-    if (recovery >= 67) return { title: 'You’re recovered. Go hard if you want to.', detail: `${slept}.` };
+-    if (recovery >= 34) return { title: 'Partly recovered. Train, but hold something back.', detail: `${slept}.` };
+-    return { title: 'You’re running low. Make today an easy one.', detail: `${slept}.` };
++  if (hour >= 20) {
++    const extra = Math.round(payBack(d.debt));
++    return { title: (d.debt ?? 0) >= 30 ? 'You owe yourself some sleep.' : 'Nothing left to do but sleep.', detail: `You need ${formatDuration(d.tonight)} tonight${extra >= 5 ? `, including ${formatDuration(extra)} to make up for short nights` : ''}.` };
++  }
++  const share = d.share ?? 1;
++  const r = d.details.recovery;
++  switch (d.advice) {
++    case 'ill':
++    case 'caution':
++      return {
++        title: 'Take it easy and see how you feel.',
++        detail: `${r?.caution === 'warm' ? `Your skin was ${r.tempDev?.toFixed(1)}°C warmer than usual, and your heart or breathing worked harder` : 'You breathed faster than usual last night'}. It can be nothing, or the start of a cold.`,
++      };
++    case 'easy':
++      return { title: d.checkIn?.feel === 1 ? 'You feel exhausted. Make today an easy one.' : 'You’re running low. Make today an easy one.', detail: `${slept}.` };
++    case 'mixed':
++      return { title: 'Mixed signals. Hold something back.', detail: `Your heart looks rested, but ${d.checkIn?.feel === 2 ? 'you don’t feel it' : 'the night was short'}. ${slept}.` };
++    case 'hold-back':
++      if (share < SHORT_NIGHT) return { title: 'A short night. Keep today light.', detail: `${slept}.` };
++      if (share < ENOUGH_SLEEP) return { title: 'A little short on sleep. Keep it moderate.', detail: `${slept}.` };
++      return { title: d.checkIn?.feel === 2 && recovery == null ? 'You don’t feel it today. Hold something back.' : 'Partly recovered. Hold something back.', detail: `${slept}.` };
++    case 'go-by-feel':
++      if (recovery == null) return { title: share >= ENOUGH_SLEEP ? 'You slept enough. Go by how you feel.' : 'Go by how you feel.', detail: `${slept}.` };
++      return { title: 'It looks fine. Go by how you feel.', detail: `${r?.steady ? '' : 'One odd night could still change this score. '}${slept}.` };
++    case 'as-planned':
++      return { title: 'No reason to change your plan.', detail: `${slept}.` };
+   }
+-  if (perf != null && perf < 75) return { title: 'A short night. Keep today light.', detail: `${slept}.` };
+-  if (perf != null && perf < 90) return { title: 'A little short on sleep. Keep it moderate.', detail: `${slept}.` };
+-  return { title: 'You slept enough. Train as planned.', detail: `${slept}.` };
+ }
+diff --git a/web/src/styles.css b/web/src/styles.css
+index 647e1b8..e8f6bdf 100644
+--- a/web/src/styles.css
++++ b/web/src/styles.css
+@@ -176,9 +176,12 @@ text { font-family: var(--font); font-variant-numeric: tabular-nums; }
+ .gauge dd small { font-size: 0.5em; letter-spacing: -0.02em; font-weight: 540; margin-left: 1px; }
+ .gauge dd.text small { display: block; font-size: 14px; font-weight: 480; letter-spacing: 0; line-height: 1.2; margin: 0; color: var(--on-sky-soft); }
+ .gauge dd.text { font-size: 19px; letter-spacing: -0.02em; line-height: 1.7; }
+-.feel { margin-top: 24px; } .feel b { font-weight: 560; font-size: 17px; } .feel div { display: flex; gap: 8px; margin: 10px 0 8px; } .feel small { display: block; font-size: 14px; color: var(--on-sky-soft); max-width: 40ch; }
+-.feel button { width: 48px; height: 48px; border-radius: 50%; background: var(--glass); box-shadow: inset 0 0 0 1px var(--track); font-size: 18px; font-weight: 560; }
+-@media (hover: hover) { .feel button:hover { background: var(--on-sky); color: var(--land); } }
++.feel { margin-top: 24px; } .feel b { font-weight: 560; font-size: 17px; } .feel div { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; } .feel small { display: block; font-size: 14px; color: var(--on-sky-soft); max-width: 40ch; }
++.said { font-size: 14px; color: var(--on-sky-soft); margin-top: 14px; } .said button { text-decoration: underline; text-underline-offset: 3px; padding: 14px 6px; margin: -14px 0; color: var(--on-sky); }
++.feel .pill { min-height: 48px; background: var(--glass); color: inherit; box-shadow: inset 0 0 0 1px var(--track); }
++.feel .skip { text-decoration: underline; text-underline-offset: 3px; padding: 14px 6px; margin: -14px 0; color: var(--on-sky); }
++.feel div button:not(.pill) { width: 48px; height: 48px; border-radius: 50%; background: var(--glass); box-shadow: inset 0 0 0 1px var(--track); font-size: 18px; font-weight: 560; }
++@media (hover: hover) { .feel div button:hover { background: var(--on-sky); color: var(--land); } }
+ 
+ /* ---- the ridge ---- */
+ .ridge { position: relative; margin-top: -6px; cursor: crosshair; touch-action: pan-y; outline-offset: -4px; }
